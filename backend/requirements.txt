@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+asyncpg
+pgvector
+google-cloud-aiplatform
+pydantic
+pydantic-settings
+python-dotenv

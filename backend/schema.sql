@@ -1,0 +1,94 @@
+-- Enable the vector extension first
+CREATE EXTENSION IF NOT EXISTS vector;
+
+-- Global State for Time Tracking
+CREATE TABLE global_state (
+    id INTEGER PRIMARY KEY DEFAULT 1,
+    current_tick INTEGER NOT NULL DEFAULT 1
+);
+INSERT INTO global_state (id, current_tick) VALUES (1, 1);
+
+-- Domain 1: The Objective World (Ground Truth)
+
+CREATE TABLE factions (
+    faction_id VARCHAR(50) PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    ideology VARCHAR(100),
+    national_morale INTEGER DEFAULT 100, -- 0 to 100
+    resource_points INTEGER DEFAULT 1000 -- Abstract economy/supplies
+);
+
+CREATE TABLE sectors (
+    sector_id VARCHAR(50) PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    terrain_type VARCHAR(50) NOT NULL, -- 'plains', 'mountains', 'urban', etc.
+    strategic_value INTEGER DEFAULT 1, -- How important this is to capture
+    controlling_faction_id VARCHAR(50) REFERENCES factions(faction_id)
+);
+
+CREATE TABLE sector_connections (
+    sector_a_id VARCHAR(50) REFERENCES sectors(sector_id),
+    sector_b_id VARCHAR(50) REFERENCES sectors(sector_id),
+    travel_time_ticks INTEGER DEFAULT 1, -- Base time to move between them
+    PRIMARY KEY (sector_a_id, sector_b_id)
+);
+
+CREATE TABLE units (
+    unit_id VARCHAR(50) PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    faction_id VARCHAR(50) REFERENCES factions(faction_id),
+    current_sector_id VARCHAR(50) REFERENCES sectors(sector_id),
+    commander_agent_id VARCHAR(50), -- Links to the agent controlling it
+    unit_type VARCHAR(50), -- 'infantry', 'armor', 'artillery'
+    combat_effectiveness INTEGER DEFAULT 100, -- 0 to 100 (Health/Strength)
+    status VARCHAR(50) DEFAULT 'idle' -- 'idle', 'moving', 'in_combat'
+);
+
+-- Domain 2: The Orchestrator Queue (Time-Delayed Actions)
+
+CREATE TABLE active_orders (
+    order_id SERIAL PRIMARY KEY,
+    tick_issued INTEGER NOT NULL, -- The day the order was given
+    agent_id VARCHAR(50) NOT NULL, -- Who gave it
+    unit_id VARCHAR(50) REFERENCES units(unit_id),
+    action_type VARCHAR(50) NOT NULL, -- 'move', 'attack', 'defend', 'retreat'
+    target_sector_id VARCHAR(50) REFERENCES sectors(sector_id),
+    ticks_remaining INTEGER NOT NULL, -- Counts down every Night phase
+    status VARCHAR(50) DEFAULT 'pending' -- 'pending', 'resolved', 'cancelled'
+);
+
+-- Domain 3: The Agent Minds (Memory & Intelligence)
+
+CREATE TABLE agents (
+    agent_id VARCHAR(50) PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    role VARCHAR(50) NOT NULL, -- 'pm', 'general', 'battalion_cmdr'
+    faction_id VARCHAR(50) REFERENCES factions(faction_id),
+    system_prompt TEXT NOT NULL, -- The core persona definition for the LLM
+    clearance_level INTEGER DEFAULT 1 -- 1: Public, 5: Top Secret (Determines what intel they receive)
+);
+
+CREATE TABLE agent_memories (
+    memory_id SERIAL PRIMARY KEY,
+    agent_id VARCHAR(50) REFERENCES agents(agent_id),
+    tick_created INTEGER NOT NULL,
+    type VARCHAR(50) NOT NULL, -- 'observation' (from world), 'reflection' (internal thought), 'directive' (order received/given)
+    description TEXT NOT NULL,
+    embedding vector(768), 
+    importance_score INTEGER CHECK (importance_score BETWEEN 1 AND 10),
+    last_accessed_tick INTEGER
+);
+
+-- Index to dramatically speed up vector similarity searches
+CREATE INDEX ON agent_memories USING hnsw (embedding vector_cosine_ops);
+
+CREATE TABLE intelligence_reports (
+    report_id SERIAL PRIMARY KEY,
+    tick_published INTEGER NOT NULL,
+    classification_level INTEGER NOT NULL, -- Matches agent clearance_level
+    faction_id VARCHAR(50), -- Which faction can see this (NULL for public/global news)
+    sender_agent_id VARCHAR(50), -- Who sent it (NULL if it's an objective system report)
+    target_agent_id VARCHAR(50), -- Direct message (NULL for broadcast)
+    topic VARCHAR(50), -- 'combat_result', 'intel_intercept', 'direct_order'
+    content TEXT NOT NULL
+);
