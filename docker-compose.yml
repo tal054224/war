@@ -14,5 +14,26 @@ services:
       - ./backend/schema.sql:/docker-entrypoint-initdb.d/init.sql
       - pgdata:/var/lib/postgresql/data
 
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: war_sim_backend
+    environment:
+      # Connect to the 'db' service instead of localhost
+      - DATABASE_URL=postgres://user:password@db:5432/warsim
+      # Mount point for the GCP credentials inside the container
+      - GOOGLE_APPLICATION_CREDENTIALS=/tmp/keys/gcp.json
+    ports:
+      - "8000:8000"
+    volumes:
+      # Mount files for live-reloading during development
+      - ./backend:/app/backend
+      - ./frontend:/app/frontend
+      # Mount the user's gcloud ADC JSON from macOS host
+      - /Users/tal/.config/gcloud/application_default_credentials.json:/tmp/keys/gcp.json:ro
+    depends_on:
+      - db
+
 volumes:
   pgdata:

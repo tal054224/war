@@ -1,15 +1,7 @@
--- Enable the vector extension first
-CREATE EXTENSION IF NOT EXISTS vector;
+-- Domain 1: The World State (The Board Game)
 
--- Global State for Time Tracking
-CREATE TABLE global_state (
-    id INTEGER PRIMARY KEY DEFAULT 1,
-    current_tick INTEGER NOT NULL DEFAULT 1
-);
-INSERT INTO global_state (id, current_tick) VALUES (1, 1);
-
--- Domain 1: The Objective World (Ground Truth)
-
+-- Table: factions
+-- Defines the main actors in the war.
 CREATE TABLE factions (
     faction_id VARCHAR(50) PRIMARY KEY,
     name VARCHAR(100) NOT NULL,
@@ -18,6 +10,8 @@ CREATE TABLE factions (
     resource_points INTEGER DEFAULT 1000 -- Abstract economy/supplies
 );
 
+-- Table: sectors (The Map)
+-- Defines the terrain (Node Graph).
 CREATE TABLE sectors (
     sector_id VARCHAR(50) PRIMARY KEY,
     name VARCHAR(100) NOT NULL,
@@ -26,6 +20,8 @@ CREATE TABLE sectors (
     controlling_faction_id VARCHAR(50) REFERENCES factions(faction_id)
 );
 
+-- Table: sector_connections (Map Movement)
+-- Defines which sectors connect to which (vital for calculating movement/attack paths).
 CREATE TABLE sector_connections (
     sector_a_id VARCHAR(50) REFERENCES sectors(sector_id),
     sector_b_id VARCHAR(50) REFERENCES sectors(sector_id),
@@ -33,6 +29,8 @@ CREATE TABLE sector_connections (
     PRIMARY KEY (sector_a_id, sector_b_id)
 );
 
+-- Table: units (The Military)
+-- The physical armies on the board.
 CREATE TABLE units (
     unit_id VARCHAR(50) PRIMARY KEY,
     name VARCHAR(100) NOT NULL,
@@ -46,6 +44,7 @@ CREATE TABLE units (
 
 -- Domain 2: The Orchestrator Queue (Time-Delayed Actions)
 
+-- Table: active_orders
 CREATE TABLE active_orders (
     order_id SERIAL PRIMARY KEY,
     tick_issued INTEGER NOT NULL, -- The day the order was given
@@ -59,6 +58,11 @@ CREATE TABLE active_orders (
 
 -- Domain 3: The Agent Minds (Memory & Intelligence)
 
+-- Enable the vector extension first
+CREATE EXTENSION IF NOT EXISTS vector;
+
+-- Table: agents
+-- The personas in the simulation.
 CREATE TABLE agents (
     agent_id VARCHAR(50) PRIMARY KEY,
     name VARCHAR(100) NOT NULL,
@@ -68,20 +72,33 @@ CREATE TABLE agents (
     clearance_level INTEGER DEFAULT 1 -- 1: Public, 5: Top Secret (Determines what intel they receive)
 );
 
+-- Table: agent_memories
+-- The core memory stream for every agent.
 CREATE TABLE agent_memories (
     memory_id SERIAL PRIMARY KEY,
     agent_id VARCHAR(50) REFERENCES agents(agent_id),
     tick_created INTEGER NOT NULL,
-    type VARCHAR(50) NOT NULL, -- 'observation' (from world), 'reflection' (internal thought), 'directive' (order received/given)
+    
+    -- Categorizes the memory
+    type VARCHAR(50) NOT NULL, -- 'observation', 'reflection', 'directive'
+    
+    -- The actual text the LLM reads
     description TEXT NOT NULL,
+    
+    -- The semantic vector for relevance search (Vertex AI uses 768 dimensions for text-embedding-004)
     embedding vector(768), 
+    
+    -- The calculated weights
     importance_score INTEGER CHECK (importance_score BETWEEN 1 AND 10),
+    
+    -- Optimization: So we don't recalculate everything constantly
     last_accessed_tick INTEGER
 );
 
 -- Index to dramatically speed up vector similarity searches
 CREATE INDEX ON agent_memories USING hnsw (embedding vector_cosine_ops);
 
+-- Table: intelligence_reports (The Communication Hub)
 CREATE TABLE intelligence_reports (
     report_id SERIAL PRIMARY KEY,
     tick_published INTEGER NOT NULL,
