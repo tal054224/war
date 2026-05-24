@@ -9,7 +9,7 @@ def read_root():
 
 
 @app.post("/wake-up")
-def wake_up():
-    agent = Agent()
-    agent.wake_up()
+async def wake_up():
+    # agent = Agent()
+    # await agent.wake_up()
     return {"message": "Agent is awake"}

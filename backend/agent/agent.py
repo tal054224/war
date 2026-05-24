@@ -1,7 +1,5 @@
 from backend.agent.memory import WarAgentMemory
-from google.adk.artifacts import base_artifact_service
 import os
-from google.adk.flows.llm_flows import base_llm_flow
 from google.adk.agents.llm_agent import Agent
 
 
@@ -13,7 +11,7 @@ class WarAgent:
         self._memory = WarAgentMemory(tick)
         self.prompt = self._load_initial_prompt(role)
         self.agent = Agent(
-            model="<FILL_IN_MODEL>",
+            model=os.getenv("WAR_AGENT_MODEL", "gemini-1.5-flash"),
             name=self.role,
             description=self.description,
             instruction=self.prompt,
