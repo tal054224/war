@@ -125,3 +125,8 @@ env/
 
 # db file
 *.db
+
+# Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/

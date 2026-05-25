@@ -17,7 +17,10 @@ CREATE TABLE sectors (
     name VARCHAR(100) NOT NULL,
     terrain_type VARCHAR(50) NOT NULL, -- 'plains', 'mountains', 'urban', etc.
     strategic_value INTEGER DEFAULT 1, -- How important this is to capture
-    controlling_faction_id VARCHAR(50) REFERENCES factions(faction_id)
+    controlling_faction_id VARCHAR(50) REFERENCES factions(faction_id),
+    pos_x INTEGER NOT NULL DEFAULT 0, -- X coordinate for map visualization
+    pos_y INTEGER NOT NULL DEFAULT 0, -- Y coordinate for map visualization
+    is_capital BOOLEAN DEFAULT FALSE -- Whether this sector is a faction capital
 );
 
 -- Table: sector_connections (Map Movement)
@@ -109,3 +112,4 @@ CREATE TABLE intelligence_reports (
     topic VARCHAR(50), -- 'combat_result', 'intel_intercept', 'direct_order'
     content TEXT NOT NULL
 );
+
