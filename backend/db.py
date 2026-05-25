@@ -1,7 +1,11 @@
 import os
 from typing import Generator
+from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
+
+# Load environment variables from .env file
+load_dotenv()
 
 # Load database URL from environment variable, default to a local SQLite database
 DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./sql_app.db")

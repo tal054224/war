@@ -1009,3 +1009,130 @@ body {
   from { opacity: 0; }
   to { opacity: 1; }
 }
+
+/* ===== Hover Helpers (Tooltips) ===== */
+.info-tooltip-container {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  cursor: help;
+  vertical-align: middle;
+}
+
+.info-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+  font-size: 9px;
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 700;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  transition: all 0.2s ease;
+  line-height: 1;
+}
+
+.info-tooltip-container:hover .info-icon {
+  background: rgba(59, 130, 246, 0.15);
+  color: var(--blue-team);
+  border-color: rgba(59, 130, 246, 0.35);
+  box-shadow: 0 0 6px rgba(59, 130, 246, 0.3);
+}
+
+.info-tooltip-text {
+  visibility: hidden;
+  opacity: 0;
+  position: absolute;
+  width: 190px;
+  background: rgba(18, 24, 38, 0.96);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  font-family: 'Inter', sans-serif;
+  font-weight: 400;
+  line-height: 1.45;
+  text-transform: none;
+  letter-spacing: normal;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  z-index: 1000;
+  transition: opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1), transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  pointer-events: none;
+}
+
+.info-tooltip-text::after {
+  content: "";
+  position: absolute;
+  border-width: 5px;
+  border-style: solid;
+}
+
+/* --- Position Variations --- */
+
+/* 1. top-left: Above the icon, extends to the right */
+.info-tooltip-text.top-left {
+  bottom: 130%;
+  left: 0;
+  right: auto;
+  transform: translateY(4px);
+}
+.info-tooltip-text.top-left::after {
+  top: 100%;
+  left: 8px;
+  right: auto;
+  border-color: rgba(18, 24, 38, 0.96) transparent transparent transparent;
+}
+
+/* 2. top-right: Above the icon, extends to the left */
+.info-tooltip-text.top-right {
+  bottom: 130%;
+  right: 0;
+  left: auto;
+  transform: translateY(4px);
+}
+.info-tooltip-text.top-right::after {
+  top: 100%;
+  right: 8px;
+  left: auto;
+  border-color: rgba(18, 24, 38, 0.96) transparent transparent transparent;
+}
+
+/* 3. bottom-left: Below the icon, extends to the right (great for elements near top boundary) */
+.info-tooltip-text.bottom-left {
+  top: 130%;
+  bottom: auto;
+  left: 0;
+  right: auto;
+  transform: translateY(-4px);
+}
+.info-tooltip-text.bottom-left::after {
+  bottom: 100%;
+  top: auto;
+  left: 8px;
+  right: auto;
+  border-color: transparent transparent rgba(18, 24, 38, 0.96) transparent;
+}
+
+/* --- Hover states --- */
+.info-tooltip-container:hover .info-tooltip-text.top-left,
+.info-tooltip-container:hover .info-tooltip-text.top-right {
+  visibility: visible;
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.info-tooltip-container:hover .info-tooltip-text.bottom-left {
+  visibility: visible;
+  opacity: 1;
+  transform: translateY(0);
+}
+
+

@@ -33,5 +33,8 @@ class WarAgent:
                 f"Prompt file for role '{role}' not found at {prompt_file_path}"
             )
 
+    def _invoke_subagent(self, subagent_role: str, message: str):
+        pass
+
     def wakeup(self, message: str):
         pass

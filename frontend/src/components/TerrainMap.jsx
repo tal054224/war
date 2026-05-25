@@ -36,7 +36,7 @@ function buildNodesAndEdges(gameState) {
     return {
       id: sector.sector_id,
       type: 'sector',
-      position: { x: sector.pos_x, y: sector.pos_y },
+      position: { x: sector.pos_x * 1.3, y: sector.pos_y * 1.3 },
       data: {
         ...sector,
         units: unitsBySector[sector.sector_id] || [],

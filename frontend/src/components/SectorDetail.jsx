@@ -32,6 +32,13 @@ const UNIT_TYPE_LABELS = {
   artillery: 'Artillery',
 };
 
+const HoverHelper = memo(({ text, position = 'top-left' }) => (
+  <span className="info-tooltip-container">
+    <span className="info-icon">i</span>
+    <span className={`info-tooltip-text ${position}`}>{text}</span>
+  </span>
+));
+
 function SectorDetail({ sector, connections, allSectors, onClose }) {
   if (!sector) return null;
 
@@ -79,7 +86,10 @@ function SectorDetail({ sector, connections, allSectors, onClose }) {
         <div className="sidebar-terrain-icon">{terrainIcon}</div>
         <div className="sidebar-header-text">
           <h2 className="sidebar-title">{name}</h2>
-          <span className="sidebar-subtitle">{sector_id}</span>
+          <span className="sidebar-subtitle">
+            {sector_id}
+            <HoverHelper text="Unique coordinate node identifier used by the military network." position="bottom-left" />
+          </span>
         </div>
         {isCapital && <span className="capital-badge">★ CAPITAL</span>}
       </div>
@@ -87,11 +97,17 @@ function SectorDetail({ sector, connections, allSectors, onClose }) {
       {/* Status Bar */}
       <div className={`sidebar-status-bar ${factionClass}`}>
         <div className="status-bar-item">
-          <span className="status-bar-label">Control</span>
+          <span className="status-bar-label">
+            Control
+            <HoverHelper text="Faction currently occupying and governing this territory. Contested areas are hot conflict zones." position="top-left" />
+          </span>
           <span className={`status-bar-value ${factionClass}`}>{factionLabel}</span>
         </div>
         <div className="status-bar-item">
-          <span className="status-bar-label">Strategic Value</span>
+          <span className="status-bar-label">
+            Strategic Value
+            <HoverHelper text="Visual indicator of sector importance. High-value sectors grant higher passive resources." position="top-right" />
+          </span>
           <div className="strategic-value">
             {Array.from({ length: maxStars }, (_, i) => (
               <span key={i} className={`star ${i < strategic_value ? '' : 'empty'}`}>★</span>
@@ -102,7 +118,10 @@ function SectorDetail({ sector, connections, allSectors, onClose }) {
 
       {/* Terrain Info */}
       <div className="sidebar-section">
-        <div className="sidebar-section-title">Terrain Intelligence</div>
+        <div className="sidebar-section-title">
+          Terrain Intelligence
+          <HoverHelper text="Spatially mapped physical attributes. Influences traveling times, defenses, and tactical positioning." position="top-left" />
+        </div>
         <div className="terrain-info-card">
           <div className="terrain-info-header">
             <span className="terrain-info-icon">{terrainIcon}</span>
@@ -117,6 +136,7 @@ function SectorDetail({ sector, connections, allSectors, onClose }) {
         <div className="sidebar-section-title">
           Stationed Forces
           <span className="section-count">{units.length}</span>
+          <HoverHelper text="All infantry, armored, and artillery divisions holding defensive ground in this sector." position="top-left" />
         </div>
         {units.length === 0 ? (
           <div className="sidebar-empty">No forces stationed</div>
@@ -133,7 +153,10 @@ function SectorDetail({ sector, connections, allSectors, onClose }) {
                 </div>
                 <div className="sidebar-unit-stats">
                   <div className="sidebar-unit-stat">
-                    <span className="sidebar-unit-stat-label">Effectiveness</span>
+                    <span className="sidebar-unit-stat-label">
+                      Effectiveness
+                      <HoverHelper text="Unit structural health, combat supplies, and morale (0-100%). Critical at lower values." position="top-left" />
+                    </span>
                     <div className="effectiveness-bar-container">
                       <div
                         className={`effectiveness-bar ${unit.combat_effectiveness > 60 ? 'high' : unit.combat_effectiveness > 30 ? 'mid' : 'low'}`}
@@ -143,7 +166,10 @@ function SectorDetail({ sector, connections, allSectors, onClose }) {
                     <span className="sidebar-unit-stat-value">{unit.combat_effectiveness}%</span>
                   </div>
                   <div className="sidebar-unit-stat">
-                    <span className="sidebar-unit-stat-label">Status</span>
+                    <span className="sidebar-unit-stat-label">
+                      Status
+                      <HoverHelper text="Current operation posture (e.g. idle, marching, engaging hostiles)." position="top-right" />
+                    </span>
                     <span className={`status-tag ${unit.status}`}>{unit.status}</span>
                   </div>
                 </div>
@@ -158,6 +184,7 @@ function SectorDetail({ sector, connections, allSectors, onClose }) {
         <div className="sidebar-section-title">
           Adjacent Sectors
           <span className="section-count">{connectedSectors.length}</span>
+          <HoverHelper text="Directly linked combat nodes. Travel times represent rounds needed to transition between them." position="top-left" />
         </div>
         <div className="sidebar-connections-list">
           {connectedSectors.map((conn, idx) => {
@@ -189,11 +216,15 @@ function SectorDetail({ sector, connections, allSectors, onClose }) {
 
       {/* Coordinates */}
       <div className="sidebar-section sidebar-coords">
-        <span className="coords-label">Grid Reference</span>
+        <span className="coords-label">
+          Grid Reference
+          <HoverHelper text="Visual map coordinates defined within the simulation spatial coordinate database." position="top-left" />
+        </span>
         <span className="coords-value">({sector.pos_x}, {sector.pos_y})</span>
       </div>
     </div>
   );
 }
+
 
 export default memo(SectorDetail);
