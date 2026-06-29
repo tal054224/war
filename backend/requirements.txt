@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+sqlalchemy[asyncio]
+psycopg2-binary
+asyncpg
+python-dotenv
+pgvector
+google-adk
+google-genai
+pydantic

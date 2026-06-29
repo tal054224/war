@@ -1,40 +1,172 @@
-from backend.agent.memory import WarAgentMemory
+"""
+WarAgent — wraps an ADK Agent with generative agents memory and role-specific tools.
+
+Each WarAgent is bound to a specific agent persona from the DB (PM or General).
+The ADK Runner handles the agent execution loop, and the WarAgentMemory is passed
+as the memory_service to the Runner for transparent memory integration.
+"""
+
+import logging
 import os
+
 from google.adk.agents.llm_agent import Agent
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService, Session
+from google.genai import types
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from agent.memory import WarAgentMemory
+from agent.tools import create_general_tools, create_pm_tools
+
+logger = logging.getLogger(__name__)
+
+WAR_AGENT_MODEL = os.getenv("WAR_AGENT_MODEL", "gemini-2.5-flash-lite")
 
 
 class WarAgent:
-    def __init__(self, role, description, tick) -> None:
+    """
+    A simulation agent backed by ADK Agent + Runner + WarAgentMemory.
+
+    Created once per agent persona at orchestrator startup.
+    The `run()` method is called each tick during the planning phase.
+    """
+
+    def __init__(
+        self,
+        agent_id: str,
+        name: str,
+        role: str,
+        faction_id: str,
+        clearance_level: int,
+        current_tick: int,
+        session_factory: async_sessionmaker[AsyncSession],
+    ) -> None:
+        self.agent_id = agent_id
+        self.name = name
         self.role = role
-        self.description = description
-        self._tick = tick
-        self._memory = WarAgentMemory(tick)
-        self.prompt = self._load_initial_prompt(role)
-        self.agent = Agent(
-            model=os.getenv("WAR_AGENT_MODEL", "gemini-1.5-flash"),
-            name=self.role,
-            description=self.description,
-            instruction=self.prompt,
-            tools=[
-                self._memory.search_memory,
-                self._memory.add_events_to_memory,
-                self._memory.add_memory,
-            ],
+        self.faction_id = faction_id
+        self.clearance_level = clearance_level
+        self._current_tick = current_tick
+        self._session_factory = session_factory
+
+        # Memory service (shared between the agent and orchestrator)
+        self.memory = WarAgentMemory(
+            agent_id=agent_id,
+            agent_role=role,
+            current_tick=current_tick,
+            session_factory=session_factory,
         )
 
-    def _load_initial_prompt(self, role: str) -> str:
+        # Load system prompt
+        self._system_prompt = self._load_prompt(role)
+
+        # Create role-specific tools
+        if role == "pm":
+            tools = create_pm_tools(
+                agent_id=agent_id,
+                faction_id=faction_id,
+                clearance_level=clearance_level,
+                current_tick_fn=lambda: self._current_tick,
+                session_factory=session_factory,
+            )
+        elif role in ("general", "battalion_cmdr"):
+            tools = create_general_tools(
+                agent_id=agent_id,
+                faction_id=faction_id,
+                clearance_level=clearance_level,
+                current_tick_fn=lambda: self._current_tick,
+                session_factory=session_factory,
+            )
+        else:
+            tools = []
+
+        # ADK Agent
+        self._agent = Agent(
+            model=WAR_AGENT_MODEL,
+            name=agent_id,
+            description=f"{name} — {role} of {faction_id}",
+            instruction=self._system_prompt,
+            tools=tools,
+        )
+
+        # ADK Runner with memory service
+        self._session_service = InMemorySessionService()
+        self._runner = Runner(
+            agent=self._agent,
+            app_name="war_simulation",
+            session_service=self._session_service,
+            memory_service=self.memory,
+        )
+
+    def set_tick(self, tick: int) -> None:
+        """Update the current tick for this agent and its memory service."""
+        self._current_tick = tick
+        self.memory.set_tick(tick)
+
+    async def run(self, context: str) -> str:
+        """
+        Run the agent with the given context (situation briefing).
+
+        Creates a new ADK session per invocation, sends the context as a user message,
+        collects the agent's response (which may include tool calls), and returns
+        the final text response.
+        """
+        # Create a fresh session for this tick's interaction
+        session = await self._session_service.create_session(
+            app_name="war_simulation",
+            user_id=self.agent_id,
+        )
+
+        # Send context as user message and collect response
+        user_content = types.Content(
+            role="user",
+            parts=[types.Part(text=context)],
+        )
+
+        # Log the full prompt for debugging
+        logger.debug(
+            "Agent %s (%s) PROMPT:\n"
+            "========== SYSTEM INSTRUCTION ==========\n%s\n"
+            "========== USER MESSAGE ==========\n%s\n"
+            "========================================",
+            self.agent_id, self.role, self._system_prompt, context,
+        )
+
+        final_response = ""
+        async for event in self._runner.run_async(
+            user_id=self.agent_id,
+            session_id=session.id,
+            new_message=user_content,
+        ):
+            if event.is_final_response() and event.content and event.content.parts:
+                text_parts = [
+                    p.text for p in event.content.parts
+                    if hasattr(p, "text") and p.text
+                ]
+                final_response = " ".join(text_parts)
+
+        # Log the full response for debugging
+        logger.debug(
+            "Agent %s (%s) FULL RESPONSE:\n%s",
+            self.agent_id, self.role, final_response,
+        )
+        logger.info(
+            "Agent %s (%s) responded: %s",
+            self.agent_id, self.role, final_response[:120],
+        )
+        return final_response
+
+    def _load_prompt(self, role: str) -> str:
+        """Load the system prompt from the skills directory."""
         current_dir = os.path.dirname(os.path.abspath(__file__))
         prompt_file_path = os.path.join(current_dir, "skills", f"{role}.md")
         try:
             with open(prompt_file_path, "r", encoding="utf-8") as f:
-                return f.read().strip()
+                content = f.read().strip()
+                if content:
+                    return content
         except FileNotFoundError:
-            raise FileNotFoundError(
-                f"Prompt file for role '{role}' not found at {prompt_file_path}"
-            )
-
-    def _invoke_subagent(self, subagent_role: str, message: str):
-        pass
-
-    def wakeup(self, message: str):
-        pass
+            pass
+        # Return a sensible default if no prompt file exists
+        logger.warning("No prompt file found for role '%s', using default.", role)
+        return f"You are a wartime {role}. Make decisions based on your available intelligence and tools."

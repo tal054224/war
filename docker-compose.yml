@@ -1,4 +1,4 @@
-version: '3.8'
+version: "3.8"
 
 services:
   db:
@@ -11,7 +11,8 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - ./backend/schema.sql:/docker-entrypoint-initdb.d/init.sql
+      - ./backend/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+      - ./backend/seed.sql:/docker-entrypoint-initdb.d/02_seed.sql
       - pgdata:/var/lib/postgresql/data
 
   backend:
@@ -21,9 +22,19 @@ services:
     container_name: war_sim_backend
     environment:
       # Connect to the 'db' service instead of localhost
-      - DATABASE_URL=postgres://user:password@db:5432/warsim
+      - DATABASE_URL=postgresql://user:password@db:5432/warsim
       # Mount point for the GCP credentials inside the container
       - GOOGLE_APPLICATION_CREDENTIALS=/tmp/keys/gcp.json
+      - WAR_AGENT_MODEL=gemini-2.5-flash-lite
+      - GCP_REGION=us-central1
+      - WEIGHT_RECENCY=1.0
+      - WEIGHT_IMPORTANCE=1.0
+      - WEIGHT_RELEVANCE=1.0
+      - REFLECTION_THRESHOLD=150
+      - RETRIEVAL_TOP_K=10
+      - REFLECTION_CANDIDATE_K=100
+      - DEFAULT_TICK_INTERVAL=30
+      - MAX_TICKS=50
     ports:
       - "8000:8000"
     volumes:

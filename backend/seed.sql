@@ -119,3 +119,7 @@ INSERT INTO units (unit_id, name, faction_id, current_sector_id, commander_agent
 ('red_infantry_2', 'Red 2nd Infantry Division', 'red_team', 'red_south_hq', 'red_general_south', 'infantry', 100, 'idle'),
 ('red_artillery_1', 'Red 1st Artillery Brigade', 'red_team', 'red_south_border', 'red_general_south', 'artillery', 100, 'idle'),
 ('red_armor_2', 'Red 2nd Armored Division', 'red_team', 'red_south_coast', 'red_general_south', 'armor', 100, 'idle');
+
+-- Game State (Singleton)
+INSERT INTO game_state (id, current_tick, status, tick_interval_seconds) VALUES
+(1, 0, 'paused', 30);

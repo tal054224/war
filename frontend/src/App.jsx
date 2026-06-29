@@ -1,8 +1,23 @@
+import { useState } from 'react';
 import TerrainMap from './components/TerrainMap';
+import SimControls from './components/SimControls';
+import GameOverOverlay from './components/GameOverOverlay';
+import DebugPanel from './components/DebugPanel';
 import { useGameState } from './hooks/useGameState';
 
 export default function App() {
-  const { gameState, connected, error } = useGameState();
+  const {
+    gameState,
+    connected,
+    error,
+    advanceTick,
+    startSimulation,
+    stopSimulation,
+    fetchAgentMemories,
+    fetchTickLog,
+  } = useGameState();
+
+  const [showGameOver, setShowGameOver] = useState(true);
 
   if (!gameState) {
     return (
@@ -15,6 +30,8 @@ export default function App() {
     );
   }
 
+  const winner = gameState.winner;
+
   return (
     <div className="app-container">
       {/* Header */}
@@ -24,6 +41,16 @@ export default function App() {
           War Simulation — Theater of Operations
         </div>
         <div className="header-meta">
+          {/* Simulation Controls */}
+          <SimControls
+            gameState={gameState}
+            onAdvanceTick={advanceTick}
+            onStartSimulation={startSimulation}
+            onStopSimulation={stopSimulation}
+          />
+
+          <div className="header-meta-divider" />
+
           <div className="tick-display">
             Day {gameState.tick}
           </div>
@@ -36,6 +63,21 @@ export default function App() {
 
       {/* Map */}
       <TerrainMap gameState={gameState} />
+
+      {/* Debug Panel */}
+      <DebugPanel
+        gameState={gameState}
+        onFetchMemories={fetchAgentMemories}
+        onFetchTickLog={fetchTickLog}
+      />
+
+      {/* Game Over Overlay */}
+      {winner && showGameOver && (
+        <GameOverOverlay
+          winner={winner}
+          onClose={() => setShowGameOver(false)}
+        />
+      )}
     </div>
   );
 }

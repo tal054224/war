@@ -1,23 +1,52 @@
 import json
+import logging
 import os
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
-from backend.db import get_db, SessionLocal
-from backend.models import Faction, Sector, SectorConnection, Unit, Agent
+from core.db import get_db, SessionLocal, AsyncSessionLocal
+from core.models import Faction, Sector, SectorConnection, Unit, Agent
+from core.orchestrator import Orchestrator
 
-app = FastAPI()
+# --- Logging configuration ---
+# Set LOG_LEVEL=DEBUG to see all LLM prompts and responses.
+_log_level = os.getenv("LOG_LEVEL", "INFO").upper()
+_log_format = "%(asctime)s %(levelname)-8s [%(name)s] %(message)s"
+_log_datefmt = "%H:%M:%S"
 
-# Allow the Vite dev server to connect
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:3000"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+logging.basicConfig(
+    level=_log_level,
+    format=_log_format,
+    datefmt=_log_datefmt,
 )
+
+# Also write logs to a file
+_file_handler = logging.FileHandler(
+    os.path.join(os.path.dirname(__file__), "debug.log"),
+    mode="w",  # overwrite each run; change to "a" to append
+    encoding="utf-8",
+)
+_file_handler.setLevel(_log_level)
+_file_handler.setFormatter(logging.Formatter(_log_format, datefmt=_log_datefmt))
+logging.getLogger().addHandler(_file_handler)
+
+# When debugging, also enable ADK/GenAI internal logs
+if _log_level == "DEBUG":
+    logging.getLogger("google.adk").setLevel(logging.DEBUG)
+    logging.getLogger("google.genai").setLevel(logging.DEBUG)
+
+logger = logging.getLogger(__name__)
+
+# Global orchestrator instance
+orchestrator: Orchestrator | None = None
+
+# Track connected WebSocket clients for broadcasting
+ws_clients: list[WebSocket] = []
 
 
 def init_db():
@@ -26,7 +55,7 @@ def init_db():
     If factions table doesn't exist, runs schema.sql first.
     If factions table is empty, runs seed.sql to populate the game state.
     """
-    from backend.db import engine
+    from core.db import engine
     db = SessionLocal()
     try:
         # Check if factions table exists and has rows
@@ -91,9 +120,36 @@ def init_db():
         db.close()
 
 
-@app.on_event("startup")
-def startup_event():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Async lifespan: init DB and orchestrator on startup."""
+    global orchestrator
+
+    # Initialize database (sync — for schema/seed)
     init_db()
+
+    # Initialize orchestrator
+    orchestrator = Orchestrator(session_factory=AsyncSessionLocal)
+    await orchestrator.initialize()
+    logger.info("Orchestrator initialized and ready.")
+
+    yield
+
+    # Shutdown: stop simulation if running
+    if orchestrator and orchestrator._running:
+        await orchestrator.stop()
+
+
+app = FastAPI(lifespan=lifespan)
+
+# Allow the Vite dev server to connect
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://localhost:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 def _get_game_state(db: Session) -> dict:
@@ -106,8 +162,22 @@ def _get_game_state(db: Session) -> dict:
     units = db.query(Unit).all()
     agents = db.query(Agent).all()
 
+    # Get game state (tick, status)
+    try:
+        gs_result = db.execute(text("SELECT current_tick, status, winner_faction_id FROM game_state WHERE id = 1"))
+        gs = gs_result.mappings().first()
+        tick = gs["current_tick"] if gs else 0
+        status = gs["status"] if gs else "paused"
+        winner = gs["winner_faction_id"] if gs else None
+    except Exception:
+        tick = 0
+        status = "paused"
+        winner = None
+
     return {
-        "tick": 0,
+        "tick": tick,
+        "status": status,
+        "winner": winner,
         "factions": [
             {
                 "faction_id": f.faction_id,
@@ -159,6 +229,10 @@ def _get_game_state(db: Session) -> dict:
     }
 
 
+# ------------------------------------------------------------------
+# REST Endpoints
+# ------------------------------------------------------------------
+
 @app.get("/")
 def read_root():
     return {"Hello": "World"}
@@ -166,9 +240,112 @@ def read_root():
 
 @app.get("/api/game-state")
 def get_game_state(db: Session = Depends(get_db)):
-    """REST fallback for the game state."""
+    """REST endpoint for the full game state."""
     return _get_game_state(db)
 
+
+class AdvanceTickResponse(BaseModel):
+    tick: int
+    phases: dict
+    winner: str | None = None
+
+
+@app.post("/api/advance-tick")
+async def advance_tick():
+    """Manually advance the simulation by one tick."""
+    if not orchestrator:
+        return {"error": "Orchestrator not initialized"}
+    result = await orchestrator.advance_tick()
+
+    # Broadcast updated state to WebSocket clients
+    await _broadcast_state()
+
+    return result
+
+
+class StartSimulationRequest(BaseModel):
+    tick_interval_seconds: int = 30
+
+
+@app.post("/api/start-simulation")
+async def start_simulation(req: StartSimulationRequest):
+    """Start the autonomous simulation loop."""
+    if not orchestrator:
+        return {"error": "Orchestrator not initialized"}
+    await orchestrator.start_auto_advance(req.tick_interval_seconds)
+    return {"status": "running", "tick_interval_seconds": req.tick_interval_seconds}
+
+
+@app.post("/api/stop-simulation")
+async def stop_simulation():
+    """Stop the autonomous simulation loop."""
+    if not orchestrator:
+        return {"error": "Orchestrator not initialized"}
+    await orchestrator.stop()
+    return {"status": "paused"}
+
+
+@app.get("/api/agent/{agent_id}/memories")
+async def get_agent_memories(agent_id: str, limit: int = 50, offset: int = 0):
+    """Get paginated memories for a specific agent (for debugging)."""
+    async with AsyncSessionLocal() as session:
+        from sqlalchemy import text as sql_text
+        result = await session.execute(
+            sql_text("""
+                SELECT memory_id, tick_created, type, description,
+                       importance_score, last_accessed_tick
+                FROM agent_memories
+                WHERE agent_id = :agent_id
+                ORDER BY tick_created DESC, memory_id DESC
+                LIMIT :limit OFFSET :offset
+            """),
+            {"agent_id": agent_id, "limit": limit, "offset": offset},
+        )
+        rows = result.mappings().all()
+
+    return {
+        "agent_id": agent_id,
+        "count": len(rows),
+        "memories": [dict(r) for r in rows],
+    }
+
+
+@app.get("/api/tick-log/{tick}")
+async def get_tick_log(tick: int):
+    """Get all log entries for a specific tick."""
+    async with AsyncSessionLocal() as session:
+        from sqlalchemy import text as sql_text
+        result = await session.execute(
+            sql_text("""
+                SELECT log_id, tick, phase, agent_id, event_type, detail, created_at
+                FROM tick_log
+                WHERE tick = :tick
+                ORDER BY log_id
+            """),
+            {"tick": tick},
+        )
+        rows = result.mappings().all()
+
+    return {
+        "tick": tick,
+        "count": len(rows),
+        "events": [
+            {
+                "log_id": r["log_id"],
+                "phase": r["phase"],
+                "agent_id": r["agent_id"],
+                "event_type": r["event_type"],
+                "detail": r["detail"] if isinstance(r["detail"], dict) else json.loads(r["detail"]) if r["detail"] else {},
+                "created_at": str(r["created_at"]) if r["created_at"] else None,
+            }
+            for r in rows
+        ],
+    }
+
+
+# ------------------------------------------------------------------
+# WebSocket
+# ------------------------------------------------------------------
 
 @app.websocket("/ws/game-state")
 async def websocket_game_state(websocket: WebSocket):
@@ -177,6 +354,7 @@ async def websocket_game_state(websocket: WebSocket):
     On connect: sends the full game state.
     """
     await websocket.accept()
+    ws_clients.append(websocket)
     try:
         # Send initial full state on connect
         db = SessionLocal()
@@ -184,7 +362,7 @@ async def websocket_game_state(websocket: WebSocket):
             state = _get_game_state(db)
         finally:
             db.close()
-            
+
         await websocket.send_json({"type": "full_state", "data": state})
 
         # Keep connection alive — wait for messages (e.g. client pings)
@@ -201,10 +379,27 @@ async def websocket_game_state(websocket: WebSocket):
                 await websocket.send_json({"type": "full_state", "data": state})
     except WebSocketDisconnect:
         pass
+    finally:
+        if websocket in ws_clients:
+            ws_clients.remove(websocket)
 
 
-@app.post("/wake-up")
-async def wake_up():
-    # agent = Agent()
-    # await agent.wake_up()
-    return {"message": "Agent is awake"}
+async def _broadcast_state():
+    """Broadcast the current game state to all connected WebSocket clients."""
+    if not ws_clients:
+        return
+    db = SessionLocal()
+    try:
+        state = _get_game_state(db)
+    finally:
+        db.close()
+
+    dead_clients = []
+    for ws in ws_clients:
+        try:
+            await ws.send_json({"type": "full_state", "data": state})
+        except Exception:
+            dead_clients.append(ws)
+
+    for ws in dead_clients:
+        ws_clients.remove(ws)

@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 
 const WS_URL = 'ws://localhost:8000/ws/game-state';
 const REST_URL = 'http://localhost:8000/api/game-state';
+const API_URL = 'http://localhost:8000/api';
 
 const RECONNECT_BASE_DELAY = 1000;
 const RECONNECT_MAX_DELAY = 30000;
@@ -37,7 +38,6 @@ export function useGameState() {
           if (message.type === 'full_state') {
             setGameState(message.data);
           } else if (message.type === 'partial_update') {
-            // TODO: Handle incremental updates
             setGameState((prev) => ({ ...prev, ...message.data }));
           }
         } catch (parseError) {
@@ -104,5 +104,70 @@ export function useGameState() {
     };
   }, [connect]);
 
-  return { gameState, connected, error };
+  // --- Simulation Control API ---
+
+  const advanceTick = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_URL}/advance-tick`, { method: 'POST' });
+      return await res.json();
+    } catch (err) {
+      console.error('[API] advance-tick failed:', err);
+      return null;
+    }
+  }, []);
+
+  const startSimulation = useCallback(async (intervalSeconds = 30) => {
+    try {
+      const res = await fetch(`${API_URL}/start-simulation`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tick_interval_seconds: intervalSeconds }),
+      });
+      return await res.json();
+    } catch (err) {
+      console.error('[API] start-simulation failed:', err);
+      return null;
+    }
+  }, []);
+
+  const stopSimulation = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_URL}/stop-simulation`, { method: 'POST' });
+      return await res.json();
+    } catch (err) {
+      console.error('[API] stop-simulation failed:', err);
+      return null;
+    }
+  }, []);
+
+  const fetchAgentMemories = useCallback(async (agentId, limit = 50) => {
+    try {
+      const res = await fetch(`${API_URL}/agent/${agentId}/memories?limit=${limit}`);
+      return await res.json();
+    } catch (err) {
+      console.error('[API] fetch memories failed:', err);
+      return null;
+    }
+  }, []);
+
+  const fetchTickLog = useCallback(async (tick) => {
+    try {
+      const res = await fetch(`${API_URL}/tick-log/${tick}`);
+      return await res.json();
+    } catch (err) {
+      console.error('[API] fetch tick-log failed:', err);
+      return null;
+    }
+  }, []);
+
+  return {
+    gameState,
+    connected,
+    error,
+    advanceTick,
+    startSimulation,
+    stopSimulation,
+    fetchAgentMemories,
+    fetchTickLog,
+  };
 }

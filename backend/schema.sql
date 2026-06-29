@@ -1,3 +1,16 @@
+-- 0: Cleanup existing tables (to allow for schema changes)
+
+DROP TABLE IF EXISTS tick_log CASCADE;
+DROP TABLE IF EXISTS game_state CASCADE;
+DROP TABLE IF EXISTS intelligence_reports CASCADE;
+DROP TABLE IF EXISTS agent_memories CASCADE;
+DROP TABLE IF EXISTS agents CASCADE;
+DROP TABLE IF EXISTS active_orders CASCADE;
+DROP TABLE IF EXISTS units CASCADE;
+DROP TABLE IF EXISTS sector_connections CASCADE;
+DROP TABLE IF EXISTS sectors CASCADE;
+DROP TABLE IF EXISTS factions CASCADE;
+
 -- Domain 1: The World State (The Board Game)
 
 -- Table: factions
@@ -113,3 +126,31 @@ CREATE TABLE intelligence_reports (
     content TEXT NOT NULL
 );
 
+-- Domain 4: Simulation Control
+
+-- Table: game_state (Singleton)
+-- Tracks the simulation clock and status. Enforced as a single row.
+CREATE TABLE game_state (
+    id INTEGER PRIMARY KEY DEFAULT 1,
+    current_tick INTEGER DEFAULT 0,
+    status VARCHAR(20) DEFAULT 'paused', -- 'paused', 'running', 'finished'
+    winner_faction_id VARCHAR(50) REFERENCES factions(faction_id),
+    tick_interval_seconds INTEGER DEFAULT 30,
+    started_at TIMESTAMP,
+    last_tick_at TIMESTAMP,
+    CONSTRAINT single_row CHECK (id = 1)
+);
+
+-- Table: tick_log
+-- Structured log of events per tick/phase for debugging and frontend replay.
+CREATE TABLE tick_log (
+    log_id SERIAL PRIMARY KEY,
+    tick INTEGER NOT NULL,
+    phase VARCHAR(20) NOT NULL, -- 'observe', 'plan', 'commit', 'resolve', 'reflect'
+    agent_id VARCHAR(50),
+    event_type VARCHAR(50),     -- 'observation_injected', 'directive_issued', 'order_placed', 'combat_result', 'reflection_generated'
+    detail JSONB NOT NULL,
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX idx_tick_log_tick ON tick_log(tick);
