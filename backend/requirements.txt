@@ -8,3 +8,5 @@ pgvector
 google-adk
 google-genai
 pydantic
+networkx
+pytest\npytest-asyncio

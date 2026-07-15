@@ -1,0 +1,23 @@
+"""
+Role-specific tools for war simulation agents.
+
+Tools are plain async functions that get registered with ADK agents.
+They interact with the database through an async session factory,
+scoped to the agent's identity and current tick via closures.
+
+Chain of command: battalion_cmdr -> general (theater) -> pm
+
+Each role's tool factory lives in its own module:
+  - pm.py: create_pm_tools
+  - general.py: create_general_tools (theater command, no direct unit control)
+  - battalion.py: create_battalion_tools (tactical, local)
+  - shared.py: intel-report messaging, chain-of-command lookup, strategic snapshot
+
+Re-exported here so callers can `from agent.tools import create_pm_tools, ...`.
+"""
+
+from agent.tools.battalion import create_battalion_tools
+from agent.tools.general import create_general_tools
+from agent.tools.pm import create_pm_tools
+
+__all__ = ["create_pm_tools", "create_general_tools", "create_battalion_tools"]

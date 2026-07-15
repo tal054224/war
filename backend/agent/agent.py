@@ -16,9 +16,10 @@ from google.genai import types
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from agent.memory import WarAgentMemory
-from agent.tools import create_general_tools, create_pm_tools
+from agent.tools import create_battalion_tools, create_general_tools, create_pm_tools
 
 logger = logging.getLogger(__name__)
+
 
 WAR_AGENT_MODEL = os.getenv("WAR_AGENT_MODEL", "gemini-2.5-flash-lite")
 
@@ -40,6 +41,8 @@ class WarAgent:
         clearance_level: int,
         current_tick: int,
         session_factory: async_sessionmaker[AsyncSession],
+        sector_graph=None,
+        memory_budget_chars: int | None = None,
     ) -> None:
         self.agent_id = agent_id
         self.name = name
@@ -48,6 +51,12 @@ class WarAgent:
         self.clearance_level = clearance_level
         self._current_tick = current_tick
         self._session_factory = session_factory
+        self._sector_graph = sector_graph
+        # Per-agent retrieved-memory char budget (NULL -> env/default). See memory.py.
+        self.memory_budget_chars = memory_budget_chars
+        # Latest per-tick observation, stashed by the orchestrator in _phase_observe
+        # and used as the retrieval query when injecting memories at plan time.
+        self.last_observation: str | None = None
 
         # Memory service (shared between the agent and orchestrator)
         self.memory = WarAgentMemory(
@@ -69,13 +78,22 @@ class WarAgent:
                 current_tick_fn=lambda: self._current_tick,
                 session_factory=session_factory,
             )
-        elif role in ("general", "battalion_cmdr"):
+        elif role == "general":
             tools = create_general_tools(
                 agent_id=agent_id,
                 faction_id=faction_id,
                 clearance_level=clearance_level,
                 current_tick_fn=lambda: self._current_tick,
                 session_factory=session_factory,
+            )
+        elif role == "battalion_cmdr":
+            tools = create_battalion_tools(
+                agent_id=agent_id,
+                faction_id=faction_id,
+                clearance_level=clearance_level,
+                current_tick_fn=lambda: self._current_tick,
+                session_factory=session_factory,
+                sector_graph=self._sector_graph,
             )
         else:
             tools = []
@@ -130,6 +148,14 @@ class WarAgent:
             "========== USER MESSAGE ==========\n%s\n"
             "========================================",
             self.agent_id, self.role, self._system_prompt, context,
+        )
+
+        # Log approximate context size per role to track the effect of role-scoped
+        # map intelligence (battalion local map vs. general/PM strategic snapshot).
+        total_chars = len(self._system_prompt) + len(context)
+        logger.info(
+            "Agent %s (%s) prompt size: %d chars (~%d tokens)",
+            self.agent_id, self.role, total_chars, total_chars // 4,
         )
 
         final_response = ""

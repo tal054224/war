@@ -1,0 +1,242 @@
+"""
+Shared helpers used across role-specific tool modules (pm.py, general.py, battalion.py).
+
+Keeps the intel-report messaging primitives, chain-of-command lookup, and the
+faction-wide strategic snapshot (used by both PM and General) in one place so
+each role's tool module only contains what's unique to that role.
+"""
+
+from sqlalchemy import text as sql_text
+
+
+async def _send_intel_report(
+    session_factory, tick, faction_id, sender_id, target_id, topic, content, clearance=3
+):
+    """Helper to send a message to the intelligence report stream."""
+    async with session_factory() as session:
+        async with session.begin():
+            await session.execute(
+                sql_text("""
+                    INSERT INTO intelligence_reports
+                        (tick_published, classification_level, faction_id,
+                         sender_agent_id, target_agent_id, topic, content)
+                    VALUES (:tick, :clearance, :faction, :sender, :target, :topic, :content)
+                """),
+                {
+                    "tick": tick,
+                    "clearance": clearance,
+                    "faction": faction_id,
+                    "sender": sender_id,
+                    "target": target_id,
+                    "topic": topic,
+                    "content": content,
+                },
+            )
+
+
+async def _fetch_intel_reports(
+    session_factory, agent_id, faction_id, clearance, since_tick, filter_target=False
+):
+    """Helper to fetch and format intelligence reports."""
+    query = """
+        SELECT report_id, tick_published, sender_agent_id, topic, content
+        FROM intelligence_reports
+        WHERE classification_level <= :clearance AND tick_published >= :since_tick
+    """
+    if filter_target:
+        query += " AND target_agent_id = :agent"
+    else:
+        query += " AND (faction_id = :faction OR faction_id IS NULL) AND (target_agent_id = :agent OR target_agent_id IS NULL)"
+
+    async with session_factory() as session:
+        result = await session.execute(
+            sql_text(query + " ORDER BY tick_published DESC, report_id DESC"),
+            {
+                "faction": faction_id,
+                "clearance": clearance,
+                "since_tick": since_tick,
+                "agent": agent_id,
+            },
+        )
+        rows = result.mappings().all()
+
+    if not rows:
+        return "No intelligence reports available."
+    return "\n\n---\n\n".join(
+        [
+            f"[Tick {r['tick_published']}] From: {r['sender_agent_id'] or 'SYSTEM'} | Topic: {r['topic']}\n{r['content']}"
+            for r in rows
+        ]
+    )
+
+
+async def _get_superior_agent_id(session_factory, agent_id) -> str | None:
+    """Resolve the agent's superior in the chain of command (battalion_cmdr -> general -> pm)."""
+    async with session_factory() as session:
+        result = await session.execute(
+            sql_text("SELECT superior_agent_id FROM agents WHERE agent_id = :aid"),
+            {"aid": agent_id},
+        )
+        return result.scalar_one_or_none()
+
+
+async def _get_strategic_snapshot(session_factory, faction_id) -> str:
+    """
+    Theater-level (general/PM) aggregate facts: territory control %, faction totals,
+    and a per-front rollup keyed by battalion commander. No unit-level detail.
+    """
+    enemy_faction = "red_team" if faction_id == "blue_team" else "blue_team"
+
+    async with session_factory() as session:
+        total_sectors = (
+            await session.execute(sql_text("SELECT COUNT(*) FROM sectors"))
+        ).scalar_one()
+        own_sectors = (
+            await session.execute(
+                sql_text("SELECT COUNT(*) FROM sectors WHERE controlling_faction_id = :f"),
+                {"f": faction_id},
+            )
+        ).scalar_one()
+        enemy_sectors = (
+            await session.execute(
+                sql_text("SELECT COUNT(*) FROM sectors WHERE controlling_faction_id = :f"),
+                {"f": enemy_faction},
+            )
+        ).scalar_one()
+
+        faction_info = (
+            (
+                await session.execute(
+                    sql_text("SELECT national_morale, resource_points FROM factions WHERE faction_id = :f"),
+                    {"f": faction_id},
+                )
+            )
+            .mappings()
+            .first()
+        )
+
+        all_units = (
+            (
+                await session.execute(
+                    sql_text("""
+                        SELECT commander_agent_id, combat_effectiveness, current_sector_id
+                        FROM units
+                        WHERE faction_id = :f AND combat_effectiveness > 0
+                    """),
+                    {"f": faction_id},
+                )
+            )
+            .mappings()
+            .all()
+        )
+
+        battalions = (
+            (
+                await session.execute(
+                    sql_text("""
+                        SELECT agent_id, name FROM agents
+                        WHERE faction_id = :f AND role = 'battalion_cmdr'
+                        ORDER BY agent_id
+                    """),
+                    {"f": faction_id},
+                )
+            )
+            .mappings()
+            .all()
+        )
+
+    total_units = len(all_units)
+    overall_readiness_pct = (
+        round(sum(u["combat_effectiveness"] for u in all_units) / total_units, 1)
+        if total_units else 0.0
+    )
+
+    lines = ["=== STRATEGIC FACTS ===", ""]
+    lines.append(f"territory_control_pct={round(own_sectors / total_sectors * 100, 1)}")
+    lines.append(f"sectors_owned={own_sectors}")
+    lines.append(f"sectors_total={total_sectors}")
+    lines.append(f"enemy_control_pct={round(enemy_sectors / total_sectors * 100, 1)}")
+    neutral = total_sectors - own_sectors - enemy_sectors
+    lines.append(f"neutral_contested_pct={round(neutral / total_sectors * 100, 1)}")
+    if faction_info:
+        lines.append(f"national_morale={faction_info['national_morale']}")
+        lines.append(f"resource_points={faction_info['resource_points']}")
+    lines.append(f"total_active_units={total_units}")
+    lines.append(f"overall_readiness_pct={overall_readiness_pct}")
+
+    if battalions:
+        lines.append("")
+        lines.append("PER-FRONT ROLLUP:")
+        for b in battalions:
+            batt_units = [u for u in all_units if u["commander_agent_id"] == b["agent_id"]]
+            unit_count = len(batt_units)
+            healthy = sum(1 for u in batt_units if u["combat_effectiveness"] >= 70)
+            degraded = sum(1 for u in batt_units if 40 <= u["combat_effectiveness"] < 70)
+            critical = sum(1 for u in batt_units if u["combat_effectiveness"] < 40)
+
+            own_sector_ids = list({u["current_sector_id"] for u in batt_units})
+            contested_border_count = 0
+            enemy_pressure = 0
+            if own_sector_ids:
+                async with session_factory() as session:
+                    neighbor_rows = (
+                        (
+                            await session.execute(
+                                sql_text("""
+                                    SELECT DISTINCT
+                                        CASE WHEN sector_a_id = ANY(:ids) THEN sector_b_id ELSE sector_a_id END AS neighbor_id
+                                    FROM sector_connections
+                                    WHERE sector_a_id = ANY(:ids) OR sector_b_id = ANY(:ids)
+                                """),
+                                {"ids": own_sector_ids},
+                            )
+                        )
+                        .mappings()
+                        .all()
+                    )
+                    neighbor_ids = [r["neighbor_id"] for r in neighbor_rows if r["neighbor_id"] not in own_sector_ids]
+
+                    if neighbor_ids:
+                        border_rows = (
+                            (
+                                await session.execute(
+                                    sql_text("""
+                                        SELECT sector_id, controlling_faction_id
+                                        FROM sectors
+                                        WHERE sector_id = ANY(:ids)
+                                    """),
+                                    {"ids": neighbor_ids},
+                                )
+                            )
+                            .mappings()
+                            .all()
+                        )
+                        contested_border_count = sum(
+                            1 for r in border_rows if r["controlling_faction_id"] != faction_id
+                        )
+
+                        pressure_rows = (
+                            (
+                                await session.execute(
+                                    sql_text("""
+                                        SELECT COUNT(DISTINCT current_sector_id) AS c
+                                        FROM units
+                                        WHERE faction_id = :enemy
+                                          AND current_sector_id = ANY(:ids)
+                                          AND combat_effectiveness > 0
+                                    """),
+                                    {"enemy": enemy_faction, "ids": neighbor_ids},
+                                )
+                            )
+                            .mappings()
+                            .first()
+                        )
+                        enemy_pressure = pressure_rows["c"] if pressure_rows else 0
+
+            lines.append(
+                f"  • battalion_cmdr_id={b['agent_id']} name={b['name']} sectors_held={len(own_sector_ids)} "
+                f"contested_border_count={contested_border_count} unit_count={unit_count} "
+                f"healthy={healthy} degraded={degraded} critical={critical} enemy_pressure={enemy_pressure}"
+            )
+
+    return "\n".join(lines)

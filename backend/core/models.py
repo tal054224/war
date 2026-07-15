@@ -70,6 +70,8 @@ class Agent(Base):
     faction_id = Column(String(50), ForeignKey("factions.faction_id"))
     system_prompt = Column(Text, nullable=False)
     clearance_level = Column(Integer, default=1)
+    superior_agent_id = Column(String(50), ForeignKey("agents.agent_id"))  # Chain of command: battalion_cmdr -> general -> pm
+    memory_budget_chars = Column(Integer)  # Per-agent cap on retrieved-memory chars at plan time (NULL -> env/default)
 
     # Relationships
     faction = relationship("Faction", back_populates="agents")

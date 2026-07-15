@@ -83,42 +83,45 @@ INSERT INTO sector_connections (sector_a_id, sector_b_id, travel_time_ticks) VAL
 ('contested_south_coast', 'red_south_coast', 3);
 
 -- Agents (The Personas)
--- Clearance Levels: 5: Top Secret (PM), 4: Secret (Intel Officer), 3: General
+-- Clearance Levels: 5: Top Secret (PM), 4: Secret (Intel Officer), 3: General, 2: Battalion Commander
+-- Chain of command: battalion_cmdr -> general (theater) -> pm
 -- System prompts are left blank for now ('') per user instructions
-INSERT INTO agents (agent_id, name, role, faction_id, system_prompt, clearance_level) VALUES
+INSERT INTO agents (agent_id, name, role, faction_id, system_prompt, clearance_level, superior_agent_id) VALUES
 -- Blue Team Agents
-('blue_pm', 'Prime Minister Winston', 'pm', 'blue_team', '', 5),
-('blue_intel_officer', 'Chief Intel Officer Turing', 'intel_officer', 'blue_team', '', 4),
-('blue_general_north', 'General Patton (North)', 'general', 'blue_team', '', 3),
-('blue_general_south', 'General Montgomery (South)', 'general', 'blue_team', '', 3),
+('blue_pm', 'Prime Minister Winston', 'pm', 'blue_team', '', 5, NULL),
+('blue_intel_officer', 'Chief Intel Officer Turing', 'intel_officer', 'blue_team', '', 4, NULL),
+('blue_general', 'General Eisenhower (Theater Command)', 'general', 'blue_team', '', 3, 'blue_pm'),
+('blue_batt_north', 'Colonel Patton (North Battalion)', 'battalion_cmdr', 'blue_team', '', 2, 'blue_general'),
+('blue_batt_south', 'Colonel Montgomery (South Battalion)', 'battalion_cmdr', 'blue_team', '', 2, 'blue_general'),
 
 -- Red Team Agents
-('red_pm', 'Chancellor Sophia', 'pm', 'red_team', '', 5),
-('red_intel_officer', 'Chief Intel Officer Sorge', 'intel_officer', 'red_team', '', 4),
-('red_general_north', 'General Zhukov (North)', 'general', 'red_team', '', 3),
-('red_general_south', 'General Rommel (South)', 'general', 'red_team', '', 3);
+('red_pm', 'Chancellor Sophia', 'pm', 'red_team', '', 5, NULL),
+('red_intel_officer', 'Chief Intel Officer Sorge', 'intel_officer', 'red_team', '', 4, NULL),
+('red_general', 'General Zhukov (Theater Command)', 'general', 'red_team', '', 3, 'red_pm'),
+('red_batt_north', 'Colonel Guderian (North Battalion)', 'battalion_cmdr', 'red_team', '', 2, 'red_general'),
+('red_batt_south', 'Colonel Rommel (South Battalion)', 'battalion_cmdr', 'red_team', '', 2, 'red_general');
 
 -- Units (The Armies)
 INSERT INTO units (unit_id, name, faction_id, current_sector_id, commander_agent_id, unit_type, combat_effectiveness, status) VALUES
--- Blue Team Armies under General Patton (North Front)
-('blue_infantry_1', 'Blue 1st Infantry Division', 'blue_team', 'blue_north_hq', 'blue_general_north', 'infantry', 100, 'idle'),
-('blue_armor_1', 'Blue 1st Armored Division', 'blue_team', 'blue_north_border', 'blue_general_north', 'armor', 100, 'idle'),
-('blue_infantry_3', 'Blue 3rd Infantry Division', 'blue_team', 'blue_north_valley', 'blue_general_north', 'infantry', 100, 'idle'),
+-- Blue Team Armies under Colonel Patton (North Battalion)
+('blue_infantry_1', 'Blue 1st Infantry Division', 'blue_team', 'blue_north_hq', 'blue_batt_north', 'infantry', 100, 'idle'),
+('blue_armor_1', 'Blue 1st Armored Division', 'blue_team', 'blue_north_border', 'blue_batt_north', 'armor', 100, 'idle'),
+('blue_infantry_3', 'Blue 3rd Infantry Division', 'blue_team', 'blue_north_valley', 'blue_batt_north', 'infantry', 100, 'idle'),
 
--- Blue Team Armies under General Montgomery (South Front)
-('blue_infantry_2', 'Blue 2nd Infantry Division', 'blue_team', 'blue_south_hq', 'blue_general_south', 'infantry', 100, 'idle'),
-('blue_artillery_1', 'Blue 1st Artillery Brigade', 'blue_team', 'blue_south_border', 'blue_general_south', 'artillery', 100, 'idle'),
-('blue_armor_2', 'Blue 2nd Armored Division', 'blue_team', 'blue_south_coast', 'blue_general_south', 'armor', 100, 'idle'),
+-- Blue Team Armies under Colonel Montgomery (South Battalion)
+('blue_infantry_2', 'Blue 2nd Infantry Division', 'blue_team', 'blue_south_hq', 'blue_batt_south', 'infantry', 100, 'idle'),
+('blue_artillery_1', 'Blue 1st Artillery Brigade', 'blue_team', 'blue_south_border', 'blue_batt_south', 'artillery', 100, 'idle'),
+('blue_armor_2', 'Blue 2nd Armored Division', 'blue_team', 'blue_south_coast', 'blue_batt_south', 'armor', 100, 'idle'),
 
--- Red Team Armies under General Zhukov (North Front)
-('red_infantry_1', 'Red 1st Infantry Division', 'red_team', 'red_north_hq', 'red_general_north', 'infantry', 100, 'idle'),
-('red_armor_1', 'Red 1st Armored Division', 'red_team', 'red_north_border', 'red_general_north', 'armor', 100, 'idle'),
-('red_infantry_3', 'Red 3rd Infantry Division', 'red_team', 'red_north_valley', 'red_general_north', 'infantry', 100, 'idle'),
+-- Red Team Armies under Colonel Guderian (North Battalion)
+('red_infantry_1', 'Red 1st Infantry Division', 'red_team', 'red_north_hq', 'red_batt_north', 'infantry', 100, 'idle'),
+('red_armor_1', 'Red 1st Armored Division', 'red_team', 'red_north_border', 'red_batt_north', 'armor', 100, 'idle'),
+('red_infantry_3', 'Red 3rd Infantry Division', 'red_team', 'red_north_valley', 'red_batt_north', 'infantry', 100, 'idle'),
 
--- Red Team Armies under General Rommel (South Front)
-('red_infantry_2', 'Red 2nd Infantry Division', 'red_team', 'red_south_hq', 'red_general_south', 'infantry', 100, 'idle'),
-('red_artillery_1', 'Red 1st Artillery Brigade', 'red_team', 'red_south_border', 'red_general_south', 'artillery', 100, 'idle'),
-('red_armor_2', 'Red 2nd Armored Division', 'red_team', 'red_south_coast', 'red_general_south', 'armor', 100, 'idle');
+-- Red Team Armies under Colonel Rommel (South Battalion)
+('red_infantry_2', 'Red 2nd Infantry Division', 'red_team', 'red_south_hq', 'red_batt_south', 'infantry', 100, 'idle'),
+('red_artillery_1', 'Red 1st Artillery Brigade', 'red_team', 'red_south_border', 'red_batt_south', 'artillery', 100, 'idle'),
+('red_armor_2', 'Red 2nd Armored Division', 'red_team', 'red_south_coast', 'red_batt_south', 'armor', 100, 'idle');
 
 -- Game State (Singleton)
 INSERT INTO game_state (id, current_tick, status, tick_interval_seconds) VALUES

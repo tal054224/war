@@ -85,7 +85,9 @@ CREATE TABLE agents (
     role VARCHAR(50) NOT NULL, -- 'pm', 'general', 'battalion_cmdr'
     faction_id VARCHAR(50) REFERENCES factions(faction_id),
     system_prompt TEXT NOT NULL, -- The core persona definition for the LLM
-    clearance_level INTEGER DEFAULT 1 -- 1: Public, 5: Top Secret (Determines what intel they receive)
+    clearance_level INTEGER DEFAULT 1, -- 1: Public, 5: Top Secret (Determines what intel they receive)
+    superior_agent_id VARCHAR(50) REFERENCES agents(agent_id), -- Chain of command: battalion_cmdr -> general -> pm
+    memory_budget_chars INTEGER -- Per-agent cap on retrieved-memory chars injected at plan time (NULL -> env/default). Capacity/recall trait, not a quality dial.
 );
 
 -- Table: agent_memories
@@ -96,7 +98,7 @@ CREATE TABLE agent_memories (
     tick_created INTEGER NOT NULL,
     
     -- Categorizes the memory
-    type VARCHAR(50) NOT NULL, -- 'observation', 'reflection', 'directive'
+    type VARCHAR(50) NOT NULL, -- 'observation', 'reflection', 'directive', 'plan'
     
     -- The actual text the LLM reads
     description TEXT NOT NULL,

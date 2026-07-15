@@ -38,6 +38,24 @@ RETRIEVAL_TOP_K = int(os.getenv("RETRIEVAL_TOP_K", "10"))
 REFLECTION_CANDIDATE_K = int(os.getenv("REFLECTION_CANDIDATE_K", "100"))
 WAR_AGENT_MODEL = os.getenv("WAR_AGENT_MODEL", "gemini-2.5-flash-lite")
 
+# Character budget for the "relevant memories" block injected into an agent's
+# planning briefing. This bounds context SIZE (what actually causes overflow),
+# unlike top_k which only bounds COUNT. Resolution order per agent:
+#   agents.memory_budget_chars -> MEMORY_CONTEXT_BUDGET_CHARS env -> this default.
+MEMORY_CONTEXT_BUDGET_CHARS = int(os.getenv("MEMORY_CONTEXT_BUDGET_CHARS", "4000"))
+
+
+def resolve_memory_budget(per_agent_value: int | None) -> int:
+    """
+    Resolve the char budget for an agent's injected memories.
+
+    Resolution chain: per-agent column value -> env default -> hardcoded default.
+    The budget is system policy; agents cannot raise it via prompt or tool calls.
+    """
+    if per_agent_value is not None and per_agent_value > 0:
+        return per_agent_value
+    return MEMORY_CONTEXT_BUDGET_CHARS
+
 
 class WarAgentMemory(BaseMemoryService):
     """
@@ -211,7 +229,7 @@ class WarAgentMemory(BaseMemoryService):
             "tick_created": self._tick,
         }
 
-    async def retrieve(self, query: str, top_k: int = 10) -> list[dict]:
+    async def retrieve(self, query: str, top_k: int = 10, update_access: bool = True) -> list[dict]:
         """
         Retrieve top-K memories using the 3-signal composite score.
 
@@ -220,7 +238,9 @@ class WarAgentMemory(BaseMemoryService):
         2. Computes exponential decay recency
         3. Normalizes importance to [0, 1]
         4. Combines all three with configurable weights
-        5. Updates last_accessed_tick for retrieved memories
+        5. Updates last_accessed_tick for retrieved memories (unless update_access
+           is False — used by budget-bounded retrieval, which marks only the
+           memories that actually fit the budget as accessed).
         """
         query_embedding = await embedding.embed_query(query)
 
@@ -267,7 +287,7 @@ class WarAgentMemory(BaseMemoryService):
             )
             rows = result.mappings().all()
 
-            if rows:
+            if rows and update_access:
                 memory_ids = [r["memory_id"] for r in rows]
                 await session.execute(
                     sql_text("""
@@ -280,6 +300,68 @@ class WarAgentMemory(BaseMemoryService):
                 await session.commit()
 
         return [dict(r) for r in rows]
+
+    async def _mark_accessed(self, memory_ids: Sequence[int]) -> None:
+        """Bump last_accessed_tick for a specific set of memories (recency signal)."""
+        if not memory_ids:
+            return
+        async with self._session_factory() as session:
+            await session.execute(
+                sql_text("""
+                    UPDATE agent_memories
+                    SET last_accessed_tick = :tick
+                    WHERE memory_id = ANY(:ids)
+                """),
+                {"tick": self._tick, "ids": list(memory_ids)},
+            )
+            await session.commit()
+
+    async def retrieve_for_context(
+        self, query: str, budget_chars: int, top_k: int | None = None
+    ) -> str:
+        """
+        Retrieve ranked memories and format them into a budget-bounded block for
+        injection into an agent's planning briefing.
+
+        - Ranks by the existing 3-signal composite score (recency × importance ×
+          relevance). All memory types are eligible (paper-faithful).
+        - Walks the ranked list and includes memories until the next one would push
+          the block past `budget_chars`, then stops (hard cap). `top_k` (defaults to
+          RETRIEVAL_TOP_K) is a safety ceiling on how many candidates are fetched.
+        - Only the memories that actually fit are marked as accessed, so dropped
+          candidates don't get their recency inflated.
+
+        Returns an empty string when there are no memories.
+        """
+        ceiling = top_k if top_k is not None else RETRIEVAL_TOP_K
+        candidates = await self.retrieve(query, top_k=ceiling, update_access=False)
+        if not candidates:
+            return ""
+
+        header = "=== RELEVANT MEMORIES (your prior observations, plans, and reflections) ===\n"
+        lines: list[str] = []
+        used_ids: list[int] = []
+        used_chars = len(header)
+        dropped = 0
+
+        for m in candidates:
+            line = f"- [{m['type']}] (tick {m['tick_created']}): {m['description']}"
+            # +1 accounts for the newline joining this line to the block.
+            if used_chars + len(line) + 1 > budget_chars and used_ids:
+                dropped = len(candidates) - len(used_ids)
+                break
+            lines.append(line)
+            used_ids.append(m["memory_id"])
+            used_chars += len(line) + 1
+
+        await self._mark_accessed(used_ids)
+
+        logger.info(
+            "Memory context for %s: retrieved=%d used=%d dropped=%d chars=%d budget=%d",
+            self._agent_id, len(candidates), len(used_ids), dropped, used_chars, budget_chars,
+        )
+
+        return header + "\n".join(lines)
 
     # ------------------------------------------------------------------
     # Reflection system

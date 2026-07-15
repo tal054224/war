@@ -18,33 +18,19 @@ import logging
 import os
 from datetime import datetime, timezone
 
+import networkx as nx
 from sqlalchemy import text as sql_text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from agent.agent import WarAgent
+from agent.memory import resolve_memory_budget
+from agent.tools.battalion import _get_local_map
+from agent.tools.shared import _get_strategic_snapshot
+from core.constants import TERRAIN_DEFENSE_BONUS, UNIT_TYPE_MATCHUP
 
 logger = logging.getLogger(__name__)
 
 MAX_TICKS = int(os.getenv("MAX_TICKS", "50"))
-
-# Combat modifiers
-TERRAIN_DEFENSE_BONUS = {
-    "plains": 1.0,
-    "hills": 1.15,
-    "mountains": 1.3,
-    "forest": 1.2,
-    "urban": 1.25,
-    "desert": 1.0,
-    "swamp": 1.1,
-}
-
-# Rock-paper-scissors: attacker_type -> defender_type -> modifier
-# > 1.0 means attacker has advantage
-UNIT_TYPE_MATCHUP = {
-    "armor": {"infantry": 1.3, "artillery": 0.7, "armor": 1.0},
-    "infantry": {"artillery": 1.3, "armor": 0.7, "infantry": 1.0},
-    "artillery": {"armor": 1.3, "infantry": 0.7, "artillery": 1.0},
-}
 
 
 class Orchestrator:
@@ -58,15 +44,20 @@ class Orchestrator:
         self._current_tick = 0
         self._running = False
         self._task: asyncio.Task | None = None
+        # Static sector graph loaded once at startup.
+        # Nodes carry: name, terrain_type, pos_x, pos_y, strategic_value
+        # Edges carry: travel_time_ticks
+        self._sector_graph: nx.Graph = nx.Graph()
 
     async def initialize(self) -> None:
-        """Load all agents from the DB and create WarAgent instances."""
+        """Load all agents and the static sector graph from the DB."""
         async with self._session_factory() as session:
             result = await session.execute(
                 sql_text("""
-                    SELECT agent_id, name, role, faction_id, clearance_level
+                    SELECT agent_id, name, role, faction_id, clearance_level,
+                           memory_budget_chars
                     FROM agents
-                    WHERE role IN ('pm', 'general')
+                    WHERE role IN ('pm', 'general', 'battalion_cmdr')
                 """)
             )
             agents_data = result.mappings().all()
@@ -77,6 +68,28 @@ class Orchestrator:
             )
             self._current_tick = result.scalar_one_or_none() or 0
 
+            # Build static sector graph (sectors don't move; only controlling_faction changes).
+            result = await session.execute(sql_text(
+                "SELECT sector_id, name, terrain_type, pos_x, pos_y, strategic_value FROM sectors"
+            ))
+            for row in result.mappings():
+                self._sector_graph.add_node(row["sector_id"], **{k: v for k, v in row.items() if k != "sector_id"})
+
+            result = await session.execute(sql_text(
+                "SELECT sector_a_id, sector_b_id, travel_time_ticks FROM sector_connections"
+            ))
+            for conn in result.mappings():
+                self._sector_graph.add_edge(
+                    conn["sector_a_id"], conn["sector_b_id"],
+                    travel_time_ticks=conn["travel_time_ticks"],
+                )
+
+        logger.info(
+            "Sector graph loaded: %d sectors, %d connections",
+            self._sector_graph.number_of_nodes(),
+            self._sector_graph.number_of_edges(),
+        )
+
         for a in agents_data:
             agent = WarAgent(
                 agent_id=a["agent_id"],
@@ -86,6 +99,8 @@ class Orchestrator:
                 clearance_level=a["clearance_level"],
                 current_tick=self._current_tick,
                 session_factory=self._session_factory,
+                sector_graph=self._sector_graph,
+                memory_budget_chars=a["memory_budget_chars"],
             )
             self._agents[a["agent_id"]] = agent
             logger.info("Initialized agent: %s (%s, %s)", a["agent_id"], a["role"], a["faction_id"])
@@ -183,6 +198,10 @@ class Orchestrator:
         for agent_id, agent in self._agents.items():
             observation = await self._generate_observation(agent, tick)
             if observation:
+                # Stash for use as the retrieval query at plan time (this tick's
+                # situation report is the most relevant query for recalling why
+                # the agent acted around these same units/sectors before).
+                agent.last_observation = observation
                 memory = await agent.memory.create_memory(observation, memory_type="observation")
                 await self._log_tick(tick, "observe", agent_id, "observation_injected", {
                     "description": observation[:200],
@@ -193,72 +212,15 @@ class Orchestrator:
         return results
 
     async def _generate_observation(self, agent: WarAgent, tick: int) -> str:
-        """Generate a natural-language observation for an agent based on fog-of-war visibility."""
+        """
+        Generate a role-scoped natural-language observation for an agent.
+
+        Battalion commanders get their local tactical map (own units + one-hop
+        neighbors). Generals and the PM get the faction-wide strategic snapshot
+        (territory %, per-front rollup) — no per-unit detail, no full-board dump.
+        """
+        # Recent combat results, filtered to this agent's faction
         async with self._session_factory() as session:
-            # Get own faction's units
-            result = await session.execute(
-                sql_text("""
-                    SELECT u.name, u.unit_type, u.combat_effectiveness, u.status,
-                           s.name AS sector_name, s.sector_id, s.terrain_type
-                    FROM units u
-                    JOIN sectors s ON u.current_sector_id = s.sector_id
-                    WHERE u.faction_id = :faction
-                    ORDER BY u.unit_id
-                """),
-                {"faction": agent.faction_id},
-            )
-            own_units = result.mappings().all()
-
-            # Get own faction's sectors
-            result = await session.execute(
-                sql_text("""
-                    SELECT sector_id, name, terrain_type, strategic_value, controlling_faction_id
-                    FROM sectors
-                    WHERE controlling_faction_id = :faction
-                """),
-                {"faction": agent.faction_id},
-            )
-            own_sectors = result.mappings().all()
-            own_sector_ids = {s["sector_id"] for s in own_sectors}
-
-            # Get adjacent sectors (from all own sectors)
-            if own_sector_ids:
-                result = await session.execute(
-                    sql_text("""
-                        SELECT DISTINCT
-                            CASE
-                                WHEN sector_a_id = ANY(:own_ids) THEN sector_b_id
-                                ELSE sector_a_id
-                            END AS adjacent_sector_id
-                        FROM sector_connections
-                        WHERE sector_a_id = ANY(:own_ids) OR sector_b_id = ANY(:own_ids)
-                    """),
-                    {"own_ids": list(own_sector_ids)},
-                )
-                adjacent_ids = {r["adjacent_sector_id"] for r in result.mappings().all()}
-                adjacent_ids -= own_sector_ids  # Only enemy/neutral adjacent sectors
-            else:
-                adjacent_ids = set()
-
-            # Detect enemy units in adjacent sectors
-            enemy_detections = []
-            if adjacent_ids:
-                enemy_faction = "red_team" if agent.faction_id == "blue_team" else "blue_team"
-                result = await session.execute(
-                    sql_text("""
-                        SELECT s.name AS sector_name, s.sector_id, COUNT(*) AS unit_count
-                        FROM units u
-                        JOIN sectors s ON u.current_sector_id = s.sector_id
-                        WHERE u.faction_id = :enemy
-                          AND u.current_sector_id = ANY(:adjacent)
-                          AND u.combat_effectiveness > 0
-                        GROUP BY s.name, s.sector_id
-                    """),
-                    {"enemy": enemy_faction, "adjacent": list(adjacent_ids)},
-                )
-                enemy_detections = result.mappings().all()
-
-            # Get recent combat results
             result = await session.execute(
                 sql_text("""
                     SELECT detail
@@ -271,57 +233,24 @@ class Orchestrator:
             )
             combat_results = result.mappings().all()
 
-            # Get faction morale
-            result = await session.execute(
-                sql_text("""
-                    SELECT national_morale, resource_points
-                    FROM factions
-                    WHERE faction_id = :faction
-                """),
-                {"faction": agent.faction_id},
-            )
-            faction_info = result.mappings().first()
-
-        # Build the observation text
-        lines = [f"=== Situation Report — Tick {tick} ===\n"]
-
-        # Role-specific header
-        if agent.role == "pm":
-            lines.append(f"National Morale: {faction_info['national_morale']}%")
-            lines.append(f"Resource Points: {faction_info['resource_points']}\n")
-
-        # Own forces (PM gets summary, Generals get details of their units)
-        lines.append("YOUR FORCES:")
-        for u in own_units:
-            if agent.role == "general" and agent.agent_id not in (u.get("commander_agent_id", "") or ""):
-                # Generals only see summary of other generals' units
-                continue
-            status_emoji = "🟢" if u["combat_effectiveness"] >= 70 else ("🟡" if u["combat_effectiveness"] >= 40 else "🔴")
-            lines.append(
-                f"  {status_emoji} {u['name']} ({u['unit_type']}) at {u['sector_name']} — "
-                f"{u['combat_effectiveness']}% effectiveness — Status: {u['status']}"
-            )
-
-        # PM gets full force picture
-        if agent.role == "pm":
-            pass  # Already showing all units above
-
-        # Enemy detections
-        if enemy_detections:
-            lines.append("\nENEMY ACTIVITY DETECTED:")
-            for det in enemy_detections:
-                lines.append(
-                    f"  ⚠️ {det['unit_count']} unidentified enemy unit(s) detected near {det['sector_name']}"
-                )
-        else:
-            lines.append("\nNo enemy activity detected in adjacent sectors.")
-
-        # Combat results from previous tick
         relevant_combats = []
         for cr in combat_results:
             detail = cr["detail"] if isinstance(cr["detail"], dict) else json.loads(cr["detail"])
             if detail.get("faction_a") == agent.faction_id or detail.get("faction_b") == agent.faction_id:
                 relevant_combats.append(detail)
+
+        lines = [f"=== Situation Report — Tick {tick} ===\n"]
+
+        if agent.role == "battalion_cmdr":
+            local_map = await _get_local_map(
+                self._session_factory, agent.agent_id, agent.faction_id,
+                self._sector_graph,
+            )
+            lines.append(local_map)
+        else:
+            # general or pm: strategic, faction-wide aggregate view
+            strategic = await _get_strategic_snapshot(self._session_factory, agent.faction_id)
+            lines.append(strategic)
 
         if relevant_combats:
             lines.append("\nCOMBAT RESULTS FROM PREVIOUS TICK:")
@@ -332,25 +261,29 @@ class Orchestrator:
 
     async def _phase_plan(self, tick: int) -> dict:
         """
-        Run all agents' planning phase with simultaneous execution per faction.
+        Run all agents' planning phase in three sequential sub-phases, each
+        concurrent across factions:
 
-        Order: Both PMs concurrently → Both sets of Generals concurrently
+        Order: PMs (concurrent) -> Generals/theater (concurrent) -> Battalion
+        Commanders (concurrent). Each tier acts only after reading directives
+        from the tier above, so intent flows down before tactical execution.
         """
         results = {}
 
         # Separate agents by role
         pms = {aid: a for aid, a in self._agents.items() if a.role == "pm"}
         generals = {aid: a for aid, a in self._agents.items() if a.role == "general"}
+        battalions = {aid: a for aid, a in self._agents.items() if a.role == "battalion_cmdr"}
 
         # Phase 2a: PMs plan simultaneously
         pm_tasks = {}
         for aid, agent in pms.items():
             context = (
                 f"It is tick {tick} of the war. You are {agent.name}, the Prime Minister.\n"
-                f"Review your intelligence and memories, then issue strategic directives "
-                f"to each of your generals.\n\n"
+                f"Review your intelligence and memories, then issue a strategic directive "
+                f"to your theater general.\n\n"
                 f"Start by calling read_intel_reports() to see the latest intelligence, "
-                f"then issue_directive() to each general."
+                f"then issue_directive() to your general."
             )
             pm_tasks[aid] = asyncio.create_task(self._run_agent_safe(agent, context, tick))
 
@@ -363,14 +296,15 @@ class Orchestrator:
                 else:
                     results[aid] = response[:200]
 
-        # Phase 2b: Generals plan simultaneously
+        # Phase 2b: Generals (theater) plan simultaneously — intent only, no unit control
         general_tasks = {}
         for aid, agent in generals.items():
             context = (
-                f"It is tick {tick} of the war. You are {agent.name}.\n"
-                f"Read your directives from the PM, check your unit status, "
-                f"then issue orders to your units and send a situation report back.\n\n"
-                f"Start by calling read_directives() and request_unit_status()."
+                f"It is tick {tick} of the war. You are {agent.name}, theater commander.\n"
+                f"Read your directive from the PM, review the strategic map, "
+                f"then assign an objective to each of your battalion commanders and "
+                f"send a situation report back to the PM.\n\n"
+                f"Start by calling read_directives() and get_strategic_map()."
             )
             general_tasks[aid] = asyncio.create_task(self._run_agent_safe(agent, context, tick))
 
@@ -383,16 +317,64 @@ class Orchestrator:
                 else:
                     results[aid] = response[:200]
 
+        # Phase 2c: Battalion commanders plan simultaneously — tactical, local
+        battalion_tasks = {}
+        for aid, agent in battalions.items():
+            context = (
+                f"It is tick {tick} of the war. You are {agent.name}.\n"
+                f"Read your objective from your general, check your local tactical map "
+                f"and unit status, then issue orders to your units and send a situation "
+                f"report back to your general.\n\n"
+                f"Start by calling read_directives(), get_local_map(), and request_unit_status()."
+            )
+            battalion_tasks[aid] = asyncio.create_task(self._run_agent_safe(agent, context, tick))
+
+        if battalion_tasks:
+            batt_responses = await asyncio.gather(*battalion_tasks.values(), return_exceptions=True)
+            for aid, response in zip(battalion_tasks.keys(), batt_responses):
+                if isinstance(response, Exception):
+                    logger.error("Battalion commander %s failed: %s", aid, response)
+                    results[aid] = f"ERROR: {response}"
+                else:
+                    results[aid] = response[:200]
+
         return results
+
+    async def _inject_memories(self, agent: WarAgent, context: str) -> str:
+        """
+        Retrieve the agent's relevant prior memories and prepend them to the
+        planning briefing.
+
+        This is where the memory stream (observations, plans, reflections) is
+        actually read back into the agent's reasoning — the ADK Agent has no
+        memory tool, so without this the stored `plan` memories are never recalled.
+
+        Query = this tick's observation (paper-faithful; naturally surfaces prior
+        reasoning about the same units/sectors). Budget is system-enforced per
+        agent and cannot be inflated by the agent.
+        """
+        query = agent.last_observation or context
+        budget = resolve_memory_budget(agent.memory_budget_chars)
+        block = await agent.memory.retrieve_for_context(query, budget)
+        if block:
+            return f"{block}\n\n{context}"
+        return context
 
     async def _run_agent_safe(self, agent: WarAgent, context: str, tick: int) -> str:
         """Run an agent with error handling and tick logging."""
         try:
-            response = await agent.run(context)
+            briefing = await self._inject_memories(agent, context)
+            response = await agent.run(briefing)
             await self._log_tick(tick, "plan", agent.agent_id, "agent_response", {
                 "role": agent.role,
                 "response": response[:500],
             })
+            # Persist the agent's own decision + rationale as a memory so that on
+            # future ticks it can recall WHY it acted — not just re-derive intent
+            # from the board state. Without this, only injected observations and
+            # reflections are stored, and the agent's reasoning is lost each tick.
+            if response and response.strip():
+                await agent.memory.create_memory(response, memory_type="plan")
             return response
         except Exception as e:
             logger.exception("Agent %s failed during planning", agent.agent_id)
@@ -668,7 +650,7 @@ class Orchestrator:
         async with self._session_factory() as session:
             # Build a map of sectors to their sole occupier
             # We need to check sectors that have ONLY one faction
-            result2 = await session.execute(
+            result = await session.execute(
                 sql_text("""
                     SELECT s.sector_id, s.name, s.controlling_faction_id,
                            MIN(u.faction_id) AS sole_faction
@@ -679,7 +661,7 @@ class Orchestrator:
                     HAVING COUNT(DISTINCT u.faction_id) = 1
                 """)
             )
-            sole_occupations = result2.mappings().all()
+            sole_occupations = result.mappings().all()
 
             captured = [occ for occ in sole_occupations if occ["sole_faction"] != occ["controlling_faction_id"]]
             if captured:
