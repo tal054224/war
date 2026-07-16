@@ -194,6 +194,10 @@ class Orchestrator:
             )
             await session.commit()
 
+        # Snapshot the full world as of this tick so any past moment can be
+        # reconstructed accurately (per ADR 0001: per-tick snapshots).
+        await self._write_snapshot(tick)
+
         # Check win conditions
         winner = await self._check_win_conditions(tick)
         if winner:
@@ -916,3 +920,82 @@ class Orchestrator:
             "event_type": event_type,
             "detail": detail,
         })
+
+    # ------------------------------------------------------------------
+    # World snapshots (per-tick history)
+    # ------------------------------------------------------------------
+
+    async def _build_world_snapshot(self, tick: int) -> dict:
+        """
+        Capture the full world as of ``tick``: every unit (position,
+        effectiveness, status), sector control, faction stats and the active
+        orders queue. This is the deep, reconstruction-grade payload the
+        timeline hydrates a past tick from (per ADR 0001).
+        """
+        async with self._session_factory() as session:
+            units = (await session.execute(sql_text("""
+                SELECT unit_id, name, faction_id, current_sector_id,
+                       commander_agent_id, unit_type, combat_effectiveness, status
+                FROM units
+                ORDER BY unit_id
+            """))).mappings().all()
+
+            sectors = (await session.execute(sql_text("""
+                SELECT sector_id, name, terrain_type, strategic_value,
+                       controlling_faction_id, pos_x, pos_y, is_capital
+                FROM sectors
+                ORDER BY sector_id
+            """))).mappings().all()
+
+            factions = (await session.execute(sql_text("""
+                SELECT faction_id, name, ideology, national_morale, resource_points
+                FROM factions
+                ORDER BY faction_id
+            """))).mappings().all()
+
+            orders = (await session.execute(sql_text("""
+                SELECT order_id, tick_issued, agent_id, unit_id, action_type,
+                       target_sector_id, ticks_remaining, status
+                FROM active_orders
+                WHERE status = 'pending'
+                ORDER BY order_id
+            """))).mappings().all()
+
+        return {
+            "tick": tick,
+            "units": [dict(u) for u in units],
+            "sectors": [dict(s) for s in sectors],
+            "factions": [dict(f) for f in factions],
+            "orders": [dict(o) for o in orders],
+        }
+
+    async def _write_snapshot(self, tick: int) -> None:
+        """
+        Persist the per-tick world snapshot into ``tick_snapshots`` and broadcast
+        it live so panels reading the snapshot stay correct as a tick completes.
+        Re-advancing a tick overwrites its snapshot (idempotent per tick).
+        """
+        try:
+            world = await self._build_world_snapshot(tick)
+            async with self._session_factory() as session:
+                await session.execute(
+                    sql_text("""
+                        INSERT INTO tick_snapshots (tick, world, created_at)
+                        VALUES (:tick, :world, :now)
+                        ON CONFLICT (tick) DO UPDATE
+                            SET world = EXCLUDED.world, created_at = EXCLUDED.created_at
+                    """),
+                    {
+                        "tick": tick,
+                        "world": json.dumps(world),
+                        "now": datetime.now(timezone.utc).replace(tzinfo=None),
+                    },
+                )
+                await session.commit()
+        except Exception:
+            logger.exception("Failed to write world snapshot for tick %d", tick)
+            # A snapshot only exists once persisted; a failed write must not be
+            # broadcast as an authoritative snapshot.
+            return
+
+        await self._broadcast({"type": "snapshot", "tick": tick, "world": world})

@@ -3,6 +3,7 @@ import {
   createTimeTravelState,
   reduceTimeTravel,
   deriveWorld,
+  reconstructTick,
   isLive,
 } from './timeTravelStore';
 
@@ -158,5 +159,53 @@ describe('timeTravelStore — scrubbing and live-edge follow', () => {
 
     expect(isLive(state)).toBe(true);
     expect(deriveWorld(state).units[0].current_sector_id).toBe('home');
+  });
+});
+
+describe('timeTravelStore — reconstructing a tick from its own snapshot', () => {
+  // Per issue #4: the store can hydrate any past tick from its snapshot, then
+  // apply that tick's Events on top — no need to fold from tick 0.
+  const startSnapshot = {
+    tick: 4, // world at the start of the reconstructed tick (end of tick 4)
+    factions: [{ faction_id: 'blue', national_morale: 70 }],
+    sectors: [
+      { sector_id: 'home', controlling_faction_id: 'blue' },
+      { sector_id: 'east', controlling_faction_id: 'red' },
+    ],
+    units: [{ unit_id: 'u1', faction_id: 'blue', current_sector_id: 'home' }],
+  };
+  const tickEvents = [
+    {
+      tick: 5,
+      phase: 'resolve',
+      event_type: 'unit_moved',
+      detail: { unit_id: 'u1', from: 'home', to: 'east' },
+    },
+    {
+      tick: 5,
+      phase: 'resolve',
+      event_type: 'sector_captured',
+      detail: { sector_id: 'east', from: 'red', to: 'blue' },
+    },
+  ];
+
+  it('applies the whole tick, reconstructing the end-of-tick world', () => {
+    const world = reconstructTick(startSnapshot, tickEvents);
+    expect(world.units.find((u) => u.unit_id === 'u1').current_sector_id).toBe('east');
+    expect(world.sectors.find((s) => s.sector_id === 'east').controlling_faction_id).toBe('blue');
+    expect(world.tick).toBe(5);
+  });
+
+  it('with upTo, reconstructs a partial world mid-tick (within-tick scrub)', () => {
+    const world = reconstructTick(startSnapshot, tickEvents, 1);
+    // Only the first event (move) applied; capture has not happened yet.
+    expect(world.units.find((u) => u.unit_id === 'u1').current_sector_id).toBe('east');
+    expect(world.sectors.find((s) => s.sector_id === 'east').controlling_faction_id).toBe('red');
+  });
+
+  it('does not mutate the passed-in snapshot', () => {
+    reconstructTick(startSnapshot, tickEvents);
+    expect(startSnapshot.units[0].current_sector_id).toBe('home');
+    expect(startSnapshot.sectors.find((s) => s.sector_id === 'east').controlling_faction_id).toBe('red');
   });
 });

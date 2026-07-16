@@ -147,3 +147,12 @@ class TickLog(Base):
     detail = Column(JSON, nullable=False)
     created_at = Column(DateTime)
 
+
+class TickSnapshot(Base):
+    """Per-tick world snapshot (ADR 0001): full world captured as of each tick."""
+    __tablename__ = "tick_snapshots"
+
+    tick = Column(Integer, primary_key=True)
+    world = Column(JSON, nullable=False)
+    created_at = Column(DateTime)
+

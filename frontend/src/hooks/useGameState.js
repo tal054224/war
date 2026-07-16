@@ -80,6 +80,11 @@ export function useGameState() {
             }
           } else if (message.type === 'event') {
             ttDispatch({ type: 'EVENT', event: message });
+          } else if (message.type === 'snapshot') {
+            // Authoritative per-tick world snapshot (ADR 0001). Keep the latest
+            // snapshot handy for panels; the scrub position is untouched so an
+            // in-progress investigation isn't yanked to the present.
+            snapshotRef.current = message.world ?? snapshotRef.current;
           }
           // tick_started / tick_completed / status_changed are lifecycle-only;
           // world changes ride on the individual Events above.
@@ -203,6 +208,35 @@ export function useGameState() {
     }
   }, []);
 
+  // Load a past tick's persisted world snapshot so the timeline can reconstruct
+  // that tick without folding the whole event stream from 0 (per ADR 0001 / #4).
+  const fetchSnapshot = useCallback(async (tick) => {
+    try {
+      const res = await fetch(`${API_URL}/snapshot/${tick}`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (err) {
+      console.error('[API] fetch snapshot failed:', err);
+      return null;
+    }
+  }, []);
+
+  // Load the Event stream for a tick range to apply on top of a snapshot.
+  const fetchEvents = useCallback(async (fromTick = 0, toTick) => {
+    try {
+      const qs =
+        toTick != null
+          ? `?from_tick=${fromTick}&to_tick=${toTick}`
+          : `?from_tick=${fromTick}`;
+      const res = await fetch(`${API_URL}/events${qs}`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (err) {
+      console.error('[API] fetch events failed:', err);
+      return null;
+    }
+  }, []);
+
   // Derived, time-traveled world — a drop-in replacement for the raw gameState
   // that reflects the current scrub position. Static fields (connections) come
   // from the hydrated snapshot; units/sectors/factions are folded from events.
@@ -241,5 +275,7 @@ export function useGameState() {
     stopSimulation,
     fetchAgentMemories,
     fetchTickLog,
+    fetchSnapshot,
+    fetchEvents,
   };
 }
