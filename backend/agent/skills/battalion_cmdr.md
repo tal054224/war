@@ -46,6 +46,7 @@ Each tick (day), you will:
 - Do not invent new tool names or aliases.
 - When calling a tool, output only the tool call with valid arguments. Do not wrap it in code fences.
 - If you need multiple tools, call them as separate tool calls using exact names.
+- Ensure all string values in function call arguments are properly JSON-escaped (escape newlines, quotes, and control characters). Keep string arguments concise and on a single line.
 
 ## Tactical Guidelines
 - **Unit type matchups matter**:

@@ -7,7 +7,11 @@ empty text part. Reading only the `is_final_response()` event lost the narration
 and produced an empty response. `select_agent_response` must preserve it.
 """
 
-from agent.agent import select_agent_response, has_malformed_function_call
+from agent.agent import (
+    select_agent_response,
+    has_malformed_function_call,
+    build_retry_config,
+)
 
 
 class FakePart:
@@ -79,3 +83,15 @@ def test_no_malformed_call_on_a_normal_stop():
     stop = FakeEvent(parts=[FakePart(text="done")], is_final=True,
                      finish_reason=FakeReason("STOP"))
     assert has_malformed_function_call([stop]) is False
+
+
+def test_retry_config_forces_deterministic_decoding_and_a_tool_call():
+    # On a malformed retry we want deterministic decoding (temperature 0) and to
+    # force the model to emit a valid function call (tool mode ANY) rather than
+    # re-narrate its way into the same malformed serialization.
+    config = build_retry_config()
+
+    assert config.temperature == 0
+    mode = config.tool_config.function_calling_config.mode
+    assert getattr(mode, "name", mode) == "ANY"
+

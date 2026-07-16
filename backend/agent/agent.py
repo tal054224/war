@@ -48,6 +48,29 @@ def has_malformed_function_call(events) -> bool:
     return False
 
 
+def build_retry_config() -> types.GenerateContentConfig:
+    """
+    Generation config for re-running a turn that malformed the first time.
+
+    Two nudges shown to reduce Gemini's MALFORMED_FUNCTION_CALL rate:
+    - temperature=0: deterministic decoding is less likely to emit the stray
+      control tokens that corrupt a tool call's JSON serialization.
+    - tool_config mode=ANY: force a function call (constrained decoding), so the
+      model commits to a valid call instead of re-narrating into the same glitch.
+
+    Applied only on retries — the first attempt keeps the model's default
+    temperature so normal turns retain some variety.
+    """
+    return types.GenerateContentConfig(
+        temperature=0,
+        tool_config=types.ToolConfig(
+            function_calling_config=types.FunctionCallingConfig(
+                mode=types.FunctionCallingConfigMode.ANY,
+            ),
+        ),
+    )
+
+
 def select_agent_response(events) -> str:
     """
     Pick the agent's response text from an ADK event stream.
@@ -225,6 +248,12 @@ class WarAgent:
         # valid tool call with no narration) is accepted as-is.
         final_response = ""
         for attempt in range(WAR_AGENT_MAX_RETRIES + 1):
+            # On a retry (attempt > 0) the previous turn malformed a function
+            # call, so switch to deterministic, forced-tool decoding to break out
+            # of the glitch; the first attempt keeps the model's defaults.
+            self._agent.generate_content_config = (
+                build_retry_config() if attempt > 0 else None
+            )
             session = await self._session_service.create_session(
                 app_name="war_simulation",
                 user_id=self.agent_id,
@@ -246,9 +275,12 @@ class WarAgent:
 
             logger.warning(
                 "Agent %s (%s) produced a malformed function call; retrying "
-                "(attempt %d/%d)",
+                "with deterministic forced-tool decoding (attempt %d/%d)",
                 self.agent_id, self.role, attempt + 1, WAR_AGENT_MAX_RETRIES + 1,
             )
+
+        # Reset so a later run() starts from the model's default decoding.
+        self._agent.generate_content_config = None
 
         # Log the full response for debugging
         logger.debug(
