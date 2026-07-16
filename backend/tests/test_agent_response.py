@@ -7,7 +7,7 @@ empty text part. Reading only the `is_final_response()` event lost the narration
 and produced an empty response. `select_agent_response` must preserve it.
 """
 
-from agent.agent import select_agent_response
+from agent.agent import select_agent_response, has_malformed_function_call
 
 
 class FakePart:
@@ -22,9 +22,10 @@ class FakeContent:
 
 
 class FakeEvent:
-    def __init__(self, parts, is_final):
+    def __init__(self, parts, is_final, finish_reason=None):
         self.content = FakeContent(parts) if parts is not None else None
         self._is_final = is_final
+        self.finish_reason = finish_reason
 
     def is_final_response(self):
         return self._is_final
@@ -57,3 +58,24 @@ def test_prefers_the_final_turn_text_when_present():
 def test_returns_empty_string_when_no_text_is_produced():
     only_call = FakeEvent(parts=[FakePart(function_call={"name": "noop"})], is_final=True)
     assert select_agent_response([only_call]) == ""
+
+
+class FakeReason:
+    """Mimics google.genai types.FinishReason (has a `.name`)."""
+
+    def __init__(self, name):
+        self.name = name
+
+
+def test_detects_a_malformed_function_call_finish_reason():
+    good = FakeEvent(parts=[FakePart(text="hi")], is_final=False)
+    # Empty candidate with finish_reason MALFORMED_FUNCTION_CALL (content: {}).
+    malformed = FakeEvent(parts=None, is_final=True,
+                          finish_reason=FakeReason("MALFORMED_FUNCTION_CALL"))
+    assert has_malformed_function_call([good, malformed]) is True
+
+
+def test_no_malformed_call_on_a_normal_stop():
+    stop = FakeEvent(parts=[FakePart(text="done")], is_final=True,
+                     finish_reason=FakeReason("STOP"))
+    assert has_malformed_function_call([stop]) is False

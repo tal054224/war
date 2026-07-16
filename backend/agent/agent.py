@@ -23,6 +23,30 @@ logger = logging.getLogger(__name__)
 
 WAR_AGENT_MODEL = os.getenv("WAR_AGENT_MODEL", "gemini-2.5-flash-lite")
 
+# How many extra times to re-run an agent turn that came back empty because the
+# model emitted a malformed function call (see `has_malformed_function_call`).
+# 2 => up to 3 attempts total. Tunable via env for noisy models.
+WAR_AGENT_MAX_RETRIES = int(os.getenv("WAR_AGENT_MAX_RETRIES", "2"))
+
+
+def has_malformed_function_call(events) -> bool:
+    """
+    Whether the model aborted a turn with a malformed function call.
+
+    Gemini (esp. flash-lite) sometimes corrupts a tool call's serialization —
+    e.g. injecting <ctrl…> control tokens into a string argument — and the API
+    rejects the whole generation with finish_reason=MALFORMED_FUNCTION_CALL and
+    an EMPTY candidate (no text, no usable call). The turn produced nothing and,
+    crucially, the malformed call was never executed, so re-running the turn is
+    safe and usually succeeds.
+    """
+    for event in events:
+        reason = getattr(event, "finish_reason", None)
+        name = getattr(reason, "name", reason)
+        if name == "MALFORMED_FUNCTION_CALL":
+            return True
+    return False
+
 
 def select_agent_response(events) -> str:
     """
@@ -162,19 +186,13 @@ class WarAgent:
         collects the agent's response (which may include tool calls), and returns
         the final text response.
         """
-        # Create a fresh session for this tick's interaction
-        session = await self._session_service.create_session(
-            app_name="war_simulation",
-            user_id=self.agent_id,
-        )
-
-        # Send context as user message and collect response
+        # Send context as a user message.
         user_content = types.Content(
             role="user",
             parts=[types.Part(text=context)],
         )
 
-        # Log the full prompt for debugging
+        # Log the full prompt for debugging.
         logger.debug(
             "Agent %s (%s) PROMPT:\n"
             "========== SYSTEM INSTRUCTION ==========\n%s\n"
@@ -200,17 +218,37 @@ class WarAgent:
             self.agent_id, self.role, total_chars, total_chars // 4,
         )
 
-        # Accumulate text across the whole event stream (see
-        # `select_agent_response` for why the final event alone is not enough).
-        events = [
-            event
-            async for event in self._runner.run_async(
+        # Run the agent, retrying only when the turn came back empty because of a
+        # malformed function call (a transient model-side decoding glitch). We
+        # gate the retry on that specific cause so we never re-execute a turn
+        # whose tool calls already succeeded — a normal empty-text turn (e.g. a
+        # valid tool call with no narration) is accepted as-is.
+        final_response = ""
+        for attempt in range(WAR_AGENT_MAX_RETRIES + 1):
+            session = await self._session_service.create_session(
+                app_name="war_simulation",
                 user_id=self.agent_id,
-                session_id=session.id,
-                new_message=user_content,
             )
-        ]
-        final_response = select_agent_response(events)
+            # Accumulate text across the whole event stream (see
+            # `select_agent_response` for why the final event alone isn't enough).
+            events = [
+                event
+                async for event in self._runner.run_async(
+                    user_id=self.agent_id,
+                    session_id=session.id,
+                    new_message=user_content,
+                )
+            ]
+            final_response = select_agent_response(events)
+
+            if final_response or not has_malformed_function_call(events):
+                break
+
+            logger.warning(
+                "Agent %s (%s) produced a malformed function call; retrying "
+                "(attempt %d/%d)",
+                self.agent_id, self.role, attempt + 1, WAR_AGENT_MAX_RETRIES + 1,
+            )
 
         # Log the full response for debugging
         logger.debug(
