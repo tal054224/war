@@ -1,4 +1,5 @@
-import { memo, useState, useCallback } from 'react';
+import { memo } from 'react';
+import { useSimControls } from '../hooks/useSimControls';
 
 const STATUS_LABELS = {
   paused: 'Paused',
@@ -8,37 +9,39 @@ const STATUS_LABELS = {
 
 function SimControls({
   gameState,
+  connected,
   onAdvanceTick,
   onStartSimulation,
   onStopSimulation,
 }) {
-  const [loading, setLoading] = useState(false);
-  const [tickSpeed, setTickSpeed] = useState(30);
+  const { control, start, stop, step, setInterval } = useSimControls({
+    status: gameState?.status,
+    connected,
+    api: {
+      startSimulation: onStartSimulation,
+      stopSimulation: onStopSimulation,
+      advanceTick: onAdvanceTick,
+    },
+  });
 
-  const status = gameState?.status || 'paused';
+  const status = control.status;
   const isRunning = status === 'running';
   const isFinished = status === 'finished';
+  const isStepping = control.pending === 'step';
 
-  const handleStep = useCallback(async () => {
-    if (loading || isFinished) return;
-    setLoading(true);
-    await onAdvanceTick();
-    setLoading(false);
-  }, [loading, isFinished, onAdvanceTick]);
+  const handleStep = () => {
+    if (isStepping || isFinished) return;
+    step();
+  };
 
-  const handleStart = useCallback(async () => {
-    if (loading || isFinished) return;
-    setLoading(true);
-    await onStartSimulation(tickSpeed);
-    setLoading(false);
-  }, [loading, isFinished, tickSpeed, onStartSimulation]);
+  const handleStart = () => {
+    if (isFinished) return;
+    start(control.interval);
+  };
 
-  const handleStop = useCallback(async () => {
-    if (loading) return;
-    setLoading(true);
-    await onStopSimulation();
-    setLoading(false);
-  }, [loading, onStopSimulation]);
+  const handleStop = () => {
+    stop();
+  };
 
   return (
     <div className="sim-controls">
@@ -57,8 +60,8 @@ function SimControls({
         <select
           id="tick-speed"
           className="sim-speed-select"
-          value={tickSpeed}
-          onChange={(e) => setTickSpeed(Number(e.target.value))}
+          value={control.interval}
+          onChange={(e) => setInterval(Number(e.target.value))}
           disabled={isRunning || isFinished}
         >
           <option value={10}>10s</option>
@@ -75,10 +78,10 @@ function SimControls({
             <button
               className="sim-btn sim-btn-step"
               onClick={handleStep}
-              disabled={loading || isFinished}
+              disabled={isStepping || isFinished}
               title="Advance one tick"
             >
-              {loading ? (
+              {isStepping ? (
                 <span className="sim-btn-spinner" />
               ) : (
                 <>⏭ Step</>
@@ -87,7 +90,7 @@ function SimControls({
             <button
               className="sim-btn sim-btn-start"
               onClick={handleStart}
-              disabled={loading || isFinished}
+              disabled={isFinished}
               title="Start auto-advance"
             >
               ▶ Start
@@ -97,7 +100,6 @@ function SimControls({
           <button
             className="sim-btn sim-btn-stop"
             onClick={handleStop}
-            disabled={loading}
             title="Pause simulation"
           >
             ⏸ Pause

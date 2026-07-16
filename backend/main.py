@@ -128,8 +128,12 @@ async def lifespan(app: FastAPI):
     # Initialize database (sync — for schema/seed)
     init_db()
 
-    # Initialize orchestrator
-    orchestrator = Orchestrator(session_factory=AsyncSessionLocal)
+    # Initialize orchestrator — broadcast state to WebSocket clients whenever
+    # the orchestrator reports a change (tick completed or status changed).
+    orchestrator = Orchestrator(
+        session_factory=AsyncSessionLocal,
+        on_broadcast=_on_orchestrator_broadcast,
+    )
     await orchestrator.initialize()
     logger.info("Orchestrator initialized and ready.")
 
@@ -256,10 +260,6 @@ async def advance_tick():
     if not orchestrator:
         return {"error": "Orchestrator not initialized"}
     result = await orchestrator.advance_tick()
-
-    # Broadcast updated state to WebSocket clients
-    await _broadcast_state()
-
     return result
 
 
@@ -382,6 +382,17 @@ async def websocket_game_state(websocket: WebSocket):
     finally:
         if websocket in ws_clients:
             ws_clients.remove(websocket)
+
+
+async def _on_orchestrator_broadcast(message: dict) -> None:
+    """
+    Orchestrator broadcast hook.
+
+    The orchestrator calls this after every completed tick and every status
+    change. For this slice we re-broadcast the coarse full_state snapshot so
+    connected clients stay live during the auto-loop as well as manual ticks.
+    """
+    await _broadcast_state()
 
 
 async def _broadcast_state():
