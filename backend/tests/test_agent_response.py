@@ -85,13 +85,14 @@ def test_no_malformed_call_on_a_normal_stop():
     assert has_malformed_function_call([stop]) is False
 
 
-def test_retry_config_forces_deterministic_decoding_and_a_tool_call():
-    # On a malformed retry we want deterministic decoding (temperature 0) and to
-    # force the model to emit a valid function call (tool mode ANY) rather than
-    # re-narrate its way into the same malformed serialization.
+def test_retry_config_uses_deterministic_decoding_without_forcing_tool_calls():
+    # On a malformed retry we want deterministic decoding (temperature 0) to
+    # avoid the stray tokens that corrupt tool-call JSON. We must NOT force a
+    # function call (tool_config mode=ANY): these agents call tools and then
+    # STOP with a text summary, and forcing a call every turn makes the ADK
+    # loop run forever.
     config = build_retry_config()
 
     assert config.temperature == 0
-    mode = config.tool_config.function_calling_config.mode
-    assert getattr(mode, "name", mode) == "ANY"
+    assert config.tool_config is None
 

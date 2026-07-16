@@ -10,6 +10,7 @@ import logging
 import os
 
 from google.adk.agents.llm_agent import Agent
+from google.adk.agents.run_config import RunConfig
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService, Session
 from google.genai import types
@@ -28,6 +29,13 @@ WAR_AGENT_MODEL = os.getenv("WAR_AGENT_MODEL", "gemini-2.5-flash-lite")
 # model emitted a malformed function call (see `has_malformed_function_call`).
 # 2 => up to 3 attempts total. Tunable via env for noisy models.
 WAR_AGENT_MAX_RETRIES = int(os.getenv("WAR_AGENT_MAX_RETRIES", "2"))
+
+# Hard ceiling on the number of LLM calls the ADK loop may make within a single
+# agent turn. A turn normally needs only a handful (read tools -> assign
+# objectives -> sitrep -> final text). ADK defaults this to 500, so a model that
+# never emits a terminating text response (e.g. it keeps re-issuing tool calls)
+# would burn hundreds of billed calls before stopping. Bound it tightly.
+WAR_AGENT_MAX_LLM_CALLS = int(os.getenv("WAR_AGENT_MAX_LLM_CALLS", "20"))
 
 
 def has_malformed_function_call(events) -> bool:
@@ -53,23 +61,20 @@ def build_retry_config() -> types.GenerateContentConfig:
     """
     Generation config for re-running a turn that malformed the first time.
 
-    Two nudges shown to reduce Gemini's MALFORMED_FUNCTION_CALL rate:
-    - temperature=0: deterministic decoding is less likely to emit the stray
-      control tokens that corrupt a tool call's JSON serialization.
-    - tool_config mode=ANY: force a function call (constrained decoding), so the
-      model commits to a valid call instead of re-narrating into the same glitch.
+    We retry with temperature=0: deterministic decoding is less likely to emit
+    the stray control tokens that corrupt a tool call's JSON serialization.
+
+    We deliberately do NOT force tool calls (tool_config mode=ANY). Forced
+    function calling forbids the model from ever ending its turn with plain
+    text, but these are agentic-loop agents that must call tools and then STOP
+    with a final summary. Under mode=ANY the ADK loop can never terminate and
+    re-issues tool calls endlessly until it hits the call cap — so we keep the
+    default AUTO mode and rely on temperature=0 plus the JSON-escape prompt.
 
     Applied only on retries — the first attempt keeps the model's default
     temperature so normal turns retain some variety.
     """
-    return types.GenerateContentConfig(
-        temperature=0,
-        tool_config=types.ToolConfig(
-            function_calling_config=types.FunctionCallingConfig(
-                mode=types.FunctionCallingConfigMode.ANY,
-            ),
-        ),
-    )
+    return types.GenerateContentConfig(temperature=0)
 
 
 def select_agent_response(events) -> str:
@@ -267,6 +272,7 @@ class WarAgent:
                     user_id=self.agent_id,
                     session_id=session.id,
                     new_message=user_content,
+                    run_config=RunConfig(max_llm_calls=WAR_AGENT_MAX_LLM_CALLS),
                 )
             ]
             final_response = select_agent_response(events)
