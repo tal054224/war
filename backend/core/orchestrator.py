@@ -38,8 +38,13 @@ class Orchestrator:
     The simulation engine. Coordinates agents, game state, and the tick loop.
     """
 
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        on_broadcast=None,
+    ) -> None:
         self._session_factory = session_factory
+        self._on_broadcast = on_broadcast
         self._agents: dict[str, WarAgent] = {}
         self._current_tick = 0
         self._running = False
@@ -178,6 +183,11 @@ class Orchestrator:
             self._running = False
 
         logger.info("TICK %d COMPLETE", tick)
+        await self._broadcast({"type": "tick_completed", "tick": tick})
+        if winner:
+            await self._broadcast(
+                {"type": "status_changed", "status": "finished", "winner": winner}
+            )
         return summary
 
     # ------------------------------------------------------------------
@@ -769,6 +779,7 @@ class Orchestrator:
 
         self._task = asyncio.create_task(self._auto_loop(interval_seconds))
         logger.info("Auto-advance started with interval %ds", interval_seconds)
+        await self._broadcast({"type": "status_changed", "status": "running"})
 
     async def stop(self) -> None:
         """Stop the autonomous tick loop."""
@@ -786,6 +797,7 @@ class Orchestrator:
             )
             await session.commit()
         logger.info("Simulation stopped.")
+        await self._broadcast({"type": "status_changed", "status": "paused"})
 
     async def _auto_loop(self, interval: int) -> None:
         """Background loop that advances ticks on a timer."""
@@ -800,6 +812,19 @@ class Orchestrator:
             except Exception:
                 logger.exception("Error in auto-advance loop")
                 await asyncio.sleep(5)  # Brief pause before retry
+
+    # ------------------------------------------------------------------
+    # Broadcast
+    # ------------------------------------------------------------------
+
+    async def _broadcast(self, message: dict) -> None:
+        """Notify the injected broadcast callback that state has changed."""
+        if self._on_broadcast is None:
+            return
+        try:
+            await self._on_broadcast(message)
+        except Exception:
+            logger.exception("Broadcast callback failed for %s", message)
 
     # ------------------------------------------------------------------
     # Tick logging

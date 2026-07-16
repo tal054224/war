@@ -44,6 +44,7 @@ export default function App() {
           {/* Simulation Controls */}
           <SimControls
             gameState={gameState}
+            connected={connected}
             onAdvanceTick={advanceTick}
             onStartSimulation={startSimulation}
             onStopSimulation={stopSimulation}
