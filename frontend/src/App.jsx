@@ -7,6 +7,7 @@ import VerticalSplit from './components/VerticalSplit';
 import ResizablePanel from './components/ResizablePanel';
 import AgentInspector from './components/AgentInspector';
 import GodModePanels from './components/GodModePanels';
+import CostHud from './components/CostHud';
 import { useGameState } from './hooks/useGameState';
 
 export default function App() {
@@ -80,6 +81,7 @@ export default function App() {
           <div className="tick-display">
             Day {gameState.tick}
           </div>
+          <CostHud cost={gameState.cost} />
           <div className={`connection-status ${connected ? 'connected' : 'disconnected'}`}>
             <span className="status-dot" />
             {connected ? 'Live' : 'Offline'}

@@ -12,6 +12,7 @@ from sqlalchemy import text
 from core.db import get_db, SessionLocal, AsyncSessionLocal
 from core.models import Faction, Sector, SectorConnection, Unit, Agent
 from core.orchestrator import Orchestrator
+from core.cost_tracker import cost_tracker
 from core.table_explorer import read_table_rows, is_readable_table, READABLE_TABLES
 
 # --- Logging configuration ---
@@ -183,6 +184,7 @@ def _get_game_state(db: Session) -> dict:
         "tick": tick,
         "status": status,
         "winner": winner,
+        "cost": cost_tracker.snapshot(),
         "factions": [
             {
                 "faction_id": f.faction_id,
@@ -477,24 +479,20 @@ async def get_agent_reasoning(agent_id: str, tick: int):
     tick (issue #6), for the god-mode Agent Inspector. 404 when no reasoning was
     persisted for that agent+tick.
     """
-    async with AsyncSessionLocal() as session:
-        from sqlalchemy import text as sql_text
-        result = await session.execute(
-            sql_text("""
-                SELECT prompt, response
-                FROM agent_reasoning
-                WHERE agent_id = :agent_id AND tick = :tick
-            """),
-            {"agent_id": agent_id, "tick": tick},
-        )
-        row = result.mappings().first()
+    assert orchestrator is not None
+    row = await orchestrator.get_reasoning(agent_id, tick)
 
     if row is None:
         raise HTTPException(
             status_code=404,
             detail=f"No reasoning for agent {agent_id} at tick {tick}",
         )
-    return {"agent_id": agent_id, "tick": tick, "prompt": row["prompt"], "response": row["response"]}
+    return {
+        "agent_id": agent_id,
+        "tick": tick,
+        "prompt": row["prompt"],
+        "response": row["response"],
+    }
 
 
 @app.get("/api/agent/{agent_id}/intel")

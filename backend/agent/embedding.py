@@ -9,8 +9,27 @@ import os
 from google import genai
 from google.genai import types
 
+from core.cost_tracker import cost_tracker
+
+# Roughly 4 characters per token — used to estimate embedding token usage from
+# the billable character count for live cost tracking.
+_CHARS_PER_TOKEN = 4
+
 # Module-level singleton — initialized once on first use
 _client: genai.Client | None = None
+
+
+def _record_embedding_usage(response, texts) -> None:
+    """Estimate embedding token usage from the response and record its cost."""
+    chars = None
+    metadata = getattr(response, "metadata", None)
+    if metadata is not None:
+        chars = getattr(metadata, "billable_character_count", None)
+    if not chars:
+        chars = len(texts) if isinstance(texts, str) else sum(len(t) for t in texts)
+    tokens = max(1, round(chars / _CHARS_PER_TOKEN))
+    cost_tracker.record_embedding(tokens)
+
 
 def _get_client() -> genai.Client:
     """Lazy-initialize the Google GenAI Client."""
@@ -32,6 +51,7 @@ async def embed(text: str) -> list[float]:
         contents=text,
         config=types.EmbedContentConfig(task_type="RETRIEVAL_DOCUMENT"),
     )
+    _record_embedding_usage(response, text)
     return response.embeddings[0].values
 
 async def embed_query(text: str) -> list[float]:
@@ -42,6 +62,7 @@ async def embed_query(text: str) -> list[float]:
         contents=text,
         config=types.EmbedContentConfig(task_type="RETRIEVAL_QUERY"),
     )
+    _record_embedding_usage(response, text)
     return response.embeddings[0].values
 
 async def embed_batch(texts: list[str]) -> list[list[float]]:
@@ -60,6 +81,7 @@ async def embed_batch(texts: list[str]) -> list[list[float]]:
             contents=batch,
             config=types.EmbedContentConfig(task_type="RETRIEVAL_DOCUMENT"),
         )
+        _record_embedding_usage(response, batch)
         all_vectors.extend([e.values for e in response.embeddings])
         
     return all_vectors

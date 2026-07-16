@@ -138,6 +138,37 @@ body {
   border: 1px solid var(--border-subtle);
 }
 
+.cost-hud {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Rajdhani', sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  padding: 4px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  cursor: help;
+}
+
+.cost-hud-icon {
+  font-size: 12px;
+}
+
+.cost-hud-usd {
+  color: #4ade80;
+  font-variant-numeric: tabular-nums;
+}
+
+.cost-hud-tokens {
+  color: var(--text-tertiary, var(--text-secondary));
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+
 .connection-status {
   display: flex;
   align-items: center;

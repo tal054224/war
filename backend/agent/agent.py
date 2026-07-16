@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from agent.memory import WarAgentMemory
 from agent.tools import create_battalion_tools, create_general_tools, create_pm_tools
+from core.cost_tracker import cost_tracker
 
 logger = logging.getLogger(__name__)
 
@@ -269,6 +270,16 @@ class WarAgent:
                 )
             ]
             final_response = select_agent_response(events)
+
+            # Record token usage for cost estimation. Every attempt is a real
+            # billed API call, so we account for retries too.
+            for ev in events:
+                um = getattr(ev, "usage_metadata", None)
+                if um is not None:
+                    cost_tracker.record_llm(
+                        input_tokens=getattr(um, "prompt_token_count", 0) or 0,
+                        output_tokens=getattr(um, "candidates_token_count", 0) or 0,
+                    )
 
             if final_response or not has_malformed_function_call(events):
                 break
