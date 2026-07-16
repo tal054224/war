@@ -153,6 +153,8 @@ class Orchestrator:
         for agent in self._agents.values():
             agent.set_tick(tick)
 
+        await self._broadcast({"type": "tick_started", "tick": tick})
+
         summary = {"tick": tick, "phases": {}}
 
         # Phase 1: Observe
@@ -490,12 +492,21 @@ class Orchestrator:
             move_params = []
             defend_params = []
             resolved_params = []
+            moved_units = []
             for order in orders:
                 resolved_params.append({"oid": order["order_id"]})
                 if order["action_type"] in ("move", "retreat"):
                     move_params.append({"target": order["target_sector_id"], "uid": order["unit_id"]})
                     results["movements"].append({
                         "unit": order["unit_name"],
+                        "from": order["current_sector_id"],
+                        "to": order["target_sector_id"],
+                        "action": order["action_type"],
+                    })
+                    moved_units.append({
+                        "unit_id": order["unit_id"],
+                        "unit": order["unit_name"],
+                        "faction_id": order["faction_id"],
                         "from": order["current_sector_id"],
                         "to": order["target_sector_id"],
                         "action": order["action_type"],
@@ -525,6 +536,11 @@ class Orchestrator:
                 )
 
             await session.commit()
+
+            # Broadcast each resolved movement as its own Event so the map can
+            # animate units sliding between sectors within the unfolding tick.
+            for m in moved_units:
+                await self._log_tick(tick, "resolve", None, "unit_moved", m)
 
             # Process attacks — check for combat in target sectors
             attack_orders = [o for o in orders if o["action_type"] == "attack"]
@@ -886,3 +902,17 @@ class Orchestrator:
                 await session.commit()
         except Exception:
             logger.exception("Failed to log tick event")
+            # An Event only exists once it is written to tick_log (CONTEXT.md).
+            # If the write failed, it must not enter the event stream.
+            return
+
+        # Broadcast the Event the moment it is written so the live view unfolds
+        # phase-by-phase. This is the canonical event stream (per ADR 0001).
+        await self._broadcast({
+            "type": "event",
+            "tick": tick,
+            "phase": phase,
+            "agent_id": agent_id,
+            "event_type": event_type,
+            "detail": detail,
+        })

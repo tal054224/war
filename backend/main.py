@@ -233,6 +233,42 @@ def _get_game_state(db: Session) -> dict:
     }
 
 
+def _get_event_backlog(db: Session) -> list[dict]:
+    """
+    Return the canonical event stream (tick_log) ordered as written, so a newly
+    connected client can hydrate the time-travel store with the full backlog.
+    The whole stream is returned (no truncation) because it is the single source
+    of truth for both the live view and the timeline replay (per ADR 0001).
+    """
+    result = db.execute(
+        text("""
+            SELECT log_id, tick, phase, agent_id, event_type, detail
+            FROM tick_log
+            ORDER BY log_id
+        """)
+    )
+    rows = result.mappings().all()
+    events = []
+    for r in rows:
+        detail = r["detail"]
+        if isinstance(detail, str):
+            try:
+                detail = json.loads(detail)
+            except (ValueError, TypeError):
+                detail = {}
+        elif detail is None:
+            detail = {}
+        events.append({
+            "log_id": r["log_id"],
+            "tick": r["tick"],
+            "phase": r["phase"],
+            "agent_id": r["agent_id"],
+            "event_type": r["event_type"],
+            "detail": detail,
+        })
+    return events
+
+
 # ------------------------------------------------------------------
 # REST Endpoints
 # ------------------------------------------------------------------
@@ -365,6 +401,15 @@ async def websocket_game_state(websocket: WebSocket):
 
         await websocket.send_json({"type": "full_state", "data": state})
 
+        # Send the event backlog so the client's time-travel store can hydrate
+        # the full history (per ADR 0001: initial snapshot + backlog on connect).
+        db = SessionLocal()
+        try:
+            backlog = _get_event_backlog(db)
+        finally:
+            db.close()
+        await websocket.send_json({"type": "event_backlog", "events": backlog})
+
         # Keep connection alive — wait for messages (e.g. client pings)
         while True:
             data = await websocket.receive_text()
@@ -388,11 +433,31 @@ async def _on_orchestrator_broadcast(message: dict) -> None:
     """
     Orchestrator broadcast hook.
 
-    The orchestrator calls this after every completed tick and every status
-    change. For this slice we re-broadcast the coarse full_state snapshot so
-    connected clients stay live during the auto-loop as well as manual ticks.
+    The orchestrator emits an incremental stream: ``tick_started`` /
+    ``tick_completed`` lifecycle messages, one ``event`` per tick_log row the
+    moment it is written, and ``status_changed`` transitions. We forward each
+    message verbatim so the client's time-travel store sees the same ordered
+    event stream the timeline replays. On tick/status boundaries we also push a
+    coarse ``full_state`` snapshot so panels that read the snapshot stay correct.
     """
-    await _broadcast_state()
+    await _broadcast_message(message)
+    if message.get("type") in ("tick_completed", "status_changed"):
+        await _broadcast_state()
+
+
+async def _broadcast_message(message: dict) -> None:
+    """Send a raw message dict to all connected WebSocket clients."""
+    if not ws_clients:
+        return
+    dead_clients = []
+    for ws in ws_clients:
+        try:
+            await ws.send_json(message)
+        except Exception:
+            dead_clients.append(ws)
+    for ws in dead_clients:
+        if ws in ws_clients:
+            ws_clients.remove(ws)
 
 
 async def _broadcast_state():

@@ -25,19 +25,23 @@ function SectorNode({ data }) {
     controlling_faction_id,
     units = [],
     isCapital,
+    inCombat = false,
   } = data;
 
   const factionClass = controlling_faction_id || 'contested';
   const capitalClass = isCapital ? 'capital' : '';
+  const combatClass = inCombat ? 'in-combat' : '';
   const terrainIcon = TERRAIN_ICONS[terrain_type] || '📍';
   const maxStars = 5;
 
   return (
-    <div className={`sector-node ${factionClass} ${capitalClass}`}>
+    <div className={`sector-node ${factionClass} ${capitalClass} ${combatClass}`}>
       <Handle type="target" position={Position.Left} />
       <Handle type="source" position={Position.Right} />
       <Handle type="target" position={Position.Top} />
       <Handle type="source" position={Position.Bottom} />
+
+      {inCombat && <div className="sector-combat-badge">⚔️ Combat</div>}
 
       {/* Header */}
       <div className="sector-header">

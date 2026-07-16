@@ -1771,3 +1771,87 @@ body {
   color: var(--text-secondary);
   word-break: break-word;
 }
+
+/* --- Timeline (time-travel range control over the event stream) --- */
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 16px;
+  background: var(--surface, #10151c);
+  border-top: 1px solid var(--border, #22303c);
+}
+
+.timeline--empty {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+
+.timeline-range {
+  width: 100%;
+  cursor: pointer;
+  accent-color: #21c07a;
+}
+
+.timeline-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.timeline-position {
+  color: var(--text-muted, #7d8ea0);
+  font-family: monospace;
+}
+
+.timeline-live {
+  color: #21c07a;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.timeline-hint {
+  color: var(--text-muted, #7d8ea0);
+  font-size: 12px;
+}
+
+.timeline-jump {
+  background: #21c07a;
+  color: #06120c;
+  border: none;
+  border-radius: 4px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.timeline-jump:hover {
+  background: #1aa768;
+}
+
+/* --- Combat highlight on the map (combat_result Events) --- */
+.sector-node.in-combat {
+  box-shadow: 0 0 0 2px #ff5a3c, 0 0 18px rgba(255, 90, 60, 0.55);
+  animation: combat-pulse 1s ease-in-out infinite;
+}
+
+@keyframes combat-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px #ff5a3c, 0 0 12px rgba(255, 90, 60, 0.4); }
+  50% { box-shadow: 0 0 0 2px #ff5a3c, 0 0 22px rgba(255, 90, 60, 0.75); }
+}
+
+.sector-combat-badge {
+  position: absolute;
+  top: -10px;
+  right: -8px;
+  background: #ff5a3c;
+  color: #1a0603;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  z-index: 2;
+}

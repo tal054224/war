@@ -3,11 +3,14 @@ import TerrainMap from './components/TerrainMap';
 import SimControls from './components/SimControls';
 import GameOverOverlay from './components/GameOverOverlay';
 import DebugPanel from './components/DebugPanel';
+import Timeline from './components/Timeline';
 import { useGameState } from './hooks/useGameState';
 
 export default function App() {
   const {
     gameState,
+    world,
+    timeline,
     connected,
     error,
     advanceTick,
@@ -62,8 +65,11 @@ export default function App() {
         </div>
       </header>
 
-      {/* Map */}
-      <TerrainMap gameState={gameState} />
+      {/* Map — rendered from the time-traveled world (event stream) */}
+      <TerrainMap gameState={world} />
+
+      {/* Timeline — scrub the unified event stream */}
+      <Timeline timeline={timeline} />
 
       {/* Debug Panel */}
       <DebugPanel
