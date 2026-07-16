@@ -269,6 +269,32 @@ export function useGameState() {
     }
   }, []);
 
+  // God-mode raw DB explorer (#7): the list of browsable tables and a generic
+  // read-only read of any of them, scoped to the scrub tick so raw rows line up
+  // with the moment being investigated.
+  const fetchTables = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_URL}/tables`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (err) {
+      console.error('[API] fetch tables failed:', err);
+      return null;
+    }
+  }, []);
+
+  const fetchTable = useCallback(async (table, tick) => {
+    try {
+      const qs = tick != null ? `?tick=${tick}` : '';
+      const res = await fetch(`${API_URL}/table/${table}${qs}`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (err) {
+      console.error('[API] fetch table failed:', err);
+      return null;
+    }
+  }, []);
+
   // Derived, time-traveled world — a drop-in replacement for the raw gameState
   // that reflects the current scrub position. Static fields (connections) come
   // from the hydrated snapshot; units/sectors/factions are folded from events.
@@ -357,5 +383,7 @@ export function useGameState() {
     fetchAgentIntel,
     fetchSnapshot,
     fetchEvents,
+    fetchTables,
+    fetchTable,
   };
 }

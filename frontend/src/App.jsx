@@ -5,6 +5,7 @@ import GameOverOverlay from './components/GameOverOverlay';
 import DebugPanel from './components/DebugPanel';
 import Timeline from './components/Timeline';
 import AgentInspector from './components/AgentInspector';
+import GodModePanels from './components/GodModePanels';
 import { useGameState } from './hooks/useGameState';
 
 export default function App() {
@@ -21,6 +22,9 @@ export default function App() {
     fetchTickLog,
     fetchAgentReasoning,
     fetchAgentIntel,
+    fetchSnapshot,
+    fetchTables,
+    fetchTable,
   } = useGameState();
 
   const [showGameOver, setShowGameOver] = useState(true);
@@ -95,6 +99,19 @@ export default function App() {
         onFetchIntel={fetchAgentIntel}
         onFetchReasoning={fetchAgentReasoning}
       />
+
+      {/* God-mode DB transparency (#7): orders queue, intel, combat log, raw
+          explorer — layered on top of the spectator view, scoped to the scrub
+          tick. Thin readers of the pure godModeStore; strictly read-only. */}
+      {godMode && (
+        <GodModePanels
+          events={timeline.events}
+          scrubTick={timeline.currentTick}
+          onFetchTable={fetchTable}
+          onFetchTables={fetchTables}
+          onFetchSnapshot={fetchSnapshot}
+        />
+      )}
 
       {/* Debug Panel */}
       <DebugPanel

@@ -2075,3 +2075,133 @@ body {
   max-height: 220px;
   overflow-y: auto;
 }
+
+/* God-mode DB transparency panels (#7) — read-only orders/intel/combat/raw */
+.god-panels {
+  margin: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--accent-gold);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.2);
+  overflow: hidden;
+}
+
+.god-panels-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.god-panels-readonly {
+  margin-left: auto;
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 1px 6px;
+}
+
+.god-panels-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 12px;
+}
+
+.god-panel {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.god-panel-raw {
+  grid-column: 1 / -1;
+}
+
+.god-panel h4 {
+  margin: 0 0 8px;
+  font-size: 0.85rem;
+  color: var(--text-primary);
+}
+
+.god-empty {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  padding: 6px 0;
+}
+
+.god-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+
+.god-table th,
+.god-table td {
+  text-align: left;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.god-table th {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.god-intel,
+.god-combat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.god-intel-meta,
+.god-combat-meta {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.god-intel-content,
+.god-combat-summary {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.god-raw-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.god-raw-select {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 4px 8px;
+  font-size: 0.8rem;
+}
+
+.god-raw-count {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.god-raw-scroll {
+  max-height: 320px;
+  overflow: auto;
+}
