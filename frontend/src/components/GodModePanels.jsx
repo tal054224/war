@@ -13,13 +13,12 @@ import {
  * already holds; orders/intel/raw rows are fetched from the backend scoped to the
  * current scrub tick. Everything here is strictly read-only.
  */
-function GodModePanels({ events = [], scrubTick, onFetchTable, onFetchTables, onFetchSnapshot }) {
+function GodModePanels({ events = [], scrubTick, collapsed = false, onToggleCollapse, onFetchTable, onFetchTables, onFetchSnapshot }) {
   const [orders, setOrders] = useState([]);
   const [intel, setIntel] = useState([]);
   const [tables, setTables] = useState([]);
   const [rawTable, setRawTable] = useState('active_orders');
   const [rawRows, setRawRows] = useState([]);
-  const [collapsed, setCollapsed] = useState(false);
 
   // Combat log is derived purely from the event stream at the scrub tick.
   const combatLog = useMemo(
@@ -82,7 +81,7 @@ function GodModePanels({ events = [], scrubTick, onFetchTable, onFetchTables, on
         <span className="god-panels-readonly">read-only</span>
         <button
           className="panel-collapse-btn"
-          onClick={() => setCollapsed((c) => !c)}
+          onClick={onToggleCollapse}
           title={collapsed ? 'Expand' : 'Collapse'}
           aria-expanded={!collapsed}
         >

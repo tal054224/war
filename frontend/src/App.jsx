@@ -4,6 +4,7 @@ import SimControls from './components/SimControls';
 import GameOverOverlay from './components/GameOverOverlay';
 import Timeline from './components/Timeline';
 import VerticalSplit from './components/VerticalSplit';
+import ResizablePanel from './components/ResizablePanel';
 import AgentInspector from './components/AgentInspector';
 import GodModePanels from './components/GodModePanels';
 import { useGameState } from './hooks/useGameState';
@@ -30,6 +31,10 @@ export default function App() {
   // God-mode layers full DB transparency (Agent Inspector, ungated intel, the
   // exact prompt + raw LLM response) on top of the clean spectator view (#6).
   const [godMode, setGodMode] = useState(false);
+  // Collapse state for the resizable cockpit panels (lifted so the resizable
+  // wrapper can collapse to content height when the panel is hidden).
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
+  const [godPanelsCollapsed, setGodPanelsCollapsed] = useState(false);
 
   if (!gameState) {
     return (
@@ -93,26 +98,34 @@ export default function App() {
 
             {/* Agent Inspector — transparency into what each agent thinks, as of
                 the scrubbed tick. God-mode layers ungated intel + prompt/raw. */}
-            <AgentInspector
-              agents={gameState.agents}
-              scrubTick={timeline.currentTick}
-              godMode={godMode}
-              onFetchMemories={fetchAgentMemories}
-              onFetchIntel={fetchAgentIntel}
-              onFetchReasoning={fetchAgentReasoning}
-            />
+            <ResizablePanel collapsed={inspectorCollapsed} initialHeight={260}>
+              <AgentInspector
+                agents={gameState.agents}
+                scrubTick={timeline.currentTick}
+                godMode={godMode}
+                collapsed={inspectorCollapsed}
+                onToggleCollapse={() => setInspectorCollapsed((c) => !c)}
+                onFetchMemories={fetchAgentMemories}
+                onFetchIntel={fetchAgentIntel}
+                onFetchReasoning={fetchAgentReasoning}
+              />
+            </ResizablePanel>
 
             {/* God-mode DB transparency (#7): orders queue, intel, combat log,
                 raw explorer — layered on the spectator view, scoped to the scrub
                 tick. Thin readers of the pure godModeStore; strictly read-only. */}
             {godMode && (
-              <GodModePanels
-                events={timeline.events}
-                scrubTick={timeline.currentTick}
-                onFetchTable={fetchTable}
-                onFetchTables={fetchTables}
-                onFetchSnapshot={fetchSnapshot}
-              />
+              <ResizablePanel collapsed={godPanelsCollapsed} initialHeight={340}>
+                <GodModePanels
+                  events={timeline.events}
+                  scrubTick={timeline.currentTick}
+                  collapsed={godPanelsCollapsed}
+                  onToggleCollapse={() => setGodPanelsCollapsed((c) => !c)}
+                  onFetchTable={fetchTable}
+                  onFetchTables={fetchTables}
+                  onFetchSnapshot={fetchSnapshot}
+                />
+              </ResizablePanel>
             )}
           </div>
         }

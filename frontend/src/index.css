@@ -1620,19 +1620,15 @@ body {
 }
 
 .agent-inspector {
-  margin: 12px;
+  margin: 12px 12px 0;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-md);
-  /* Bounded + user-resizable so the panel never crowds out the map. Drag the
-     handle in the bottom-right corner to grow/shrink. */
-  height: 260px;
-  min-height: 96px;
-  max-height: 80vh;
-  flex-shrink: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
   overflow: auto;
-  resize: vertical;
 }
 
 .agent-inspector.god-mode {
@@ -1779,29 +1775,52 @@ body {
 
 /* God-mode DB transparency panels (#7) — read-only orders/intel/combat/raw */
 .god-panels {
-  margin: 12px;
+  margin: 12px 12px 0;
   background: var(--bg-surface);
   border: 1px solid var(--accent-gold);
   border-radius: var(--radius-lg);
   box-shadow: 0 0 16px rgba(245, 158, 11, 0.2);
-  /* Bounded + user-resizable so god-mode never blocks the map. Drag the handle
-     in the bottom-right corner to grow/shrink. */
-  height: 340px;
-  min-height: 96px;
-  max-height: 85vh;
-  flex-shrink: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
   overflow: auto;
-  resize: vertical;
 }
 
 /* Collapsed: only the header shows, freeing all vertical space for the map. */
 .agent-inspector.collapsed,
 .god-panels.collapsed {
   height: auto;
-  min-height: 0;
-  max-height: none;
-  resize: none;
   overflow: visible;
+}
+
+/* Resizable cockpit panel wrapper — visible bottom drag handle (matches the
+   map/live split gutter) so the resize affordance is discoverable. */
+.resizable-panel {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.resizable-panel-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.resizable-panel-gutter {
+  flex-shrink: 0;
+  height: 12px;
+  margin: 0 12px;
+  cursor: row-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+
+.resizable-panel-gutter:hover .vsplit-grip {
+  opacity: 1;
 }
 
 .panel-collapse-btn {

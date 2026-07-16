@@ -19,6 +19,8 @@ function AgentInspector({
   agents = [],
   scrubTick,
   godMode,
+  collapsed = false,
+  onToggleCollapse,
   onFetchMemories,
   onFetchIntel,
   onFetchReasoning,
@@ -29,7 +31,6 @@ function AgentInspector({
   const [clearance, setClearance] = useState(0);
   const [reasoning, setReasoning] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
 
   // Auto-select the first agent.
   useEffect(() => {
@@ -87,7 +88,7 @@ function AgentInspector({
         <span className="agent-inspector-tick">as of Day {scrubTick}</span>
         <button
           className="panel-collapse-btn"
-          onClick={() => setCollapsed((c) => !c)}
+          onClick={onToggleCollapse}
           title={collapsed ? 'Expand' : 'Collapse'}
           aria-expanded={!collapsed}
         >
