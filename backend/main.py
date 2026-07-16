@@ -12,6 +12,7 @@ from sqlalchemy import text
 from core.db import get_db, SessionLocal, AsyncSessionLocal
 from core.models import Faction, Sector, SectorConnection, Unit, Agent
 from core.orchestrator import Orchestrator
+from core.table_explorer import read_table_rows, is_readable_table, READABLE_TABLES
 
 # --- Logging configuration ---
 # Set LOG_LEVEL=DEBUG to see all LLM prompts and responses.
@@ -540,6 +541,34 @@ async def get_agent_intel(agent_id: str, tick: int | None = None):
         "count": len(rows),
         "reports": [dict(r) for r in rows],
     }
+
+
+@app.get("/api/tables")
+async def list_tables():
+    """
+    List the tables the god-mode raw explorer may browse, with the column that
+    scopes each to a tick (null when the table has no tick dimension). Read-only.
+    """
+    return {
+        "tables": [
+            {"table": name, "tick_column": tick_col}
+            for name, tick_col in READABLE_TABLES.items()
+        ]
+    }
+
+
+@app.get("/api/table/{table}")
+async def get_table(table: str, tick: int | None = None, limit: int = 500):
+    """
+    Generic read-only table read for the god-mode raw explorer (#7). Returns the
+    rows of a whitelisted ``table`` scoped to ``tick`` (rows as of that tick when
+    the table has a tick column). 404 for any non-whitelisted table so "browse
+    any table" can never become "read anything". No writes are ever performed.
+    """
+    if not is_readable_table(table):
+        raise HTTPException(status_code=404, detail=f"Table {table!r} is not readable")
+    rows = await read_table_rows(AsyncSessionLocal, table, tick=tick, limit=limit)
+    return {"table": table, "tick": tick, "count": len(rows), "rows": rows}
 
 
 # ------------------------------------------------------------------

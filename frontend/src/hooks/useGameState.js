@@ -203,16 +203,6 @@ export function useGameState() {
     }
   }, []);
 
-  const fetchTickLog = useCallback(async (tick) => {
-    try {
-      const res = await fetch(`${API_URL}/tick-log/${tick}`);
-      return await res.json();
-    } catch (err) {
-      console.error('[API] fetch tick-log failed:', err);
-      return null;
-    }
-  }, []);
-
   // God-mode Agent Inspector (#6): the exact prompt + raw LLM response persisted
   // for an agent at a tick. 404 (no reasoning yet) resolves to null.
   const fetchAgentReasoning = useCallback(async (agentId, tick) => {
@@ -265,6 +255,32 @@ export function useGameState() {
       return await res.json();
     } catch (err) {
       console.error('[API] fetch events failed:', err);
+      return null;
+    }
+  }, []);
+
+  // God-mode raw DB explorer (#7): the list of browsable tables and a generic
+  // read-only read of any of them, scoped to the scrub tick so raw rows line up
+  // with the moment being investigated.
+  const fetchTables = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_URL}/tables`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (err) {
+      console.error('[API] fetch tables failed:', err);
+      return null;
+    }
+  }, []);
+
+  const fetchTable = useCallback(async (table, tick) => {
+    try {
+      const qs = tick != null ? `?tick=${tick}` : '';
+      const res = await fetch(`${API_URL}/table/${table}${qs}`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (err) {
+      console.error('[API] fetch table failed:', err);
       return null;
     }
   }, []);
@@ -352,10 +368,11 @@ export function useGameState() {
     startSimulation,
     stopSimulation,
     fetchAgentMemories,
-    fetchTickLog,
     fetchAgentReasoning,
     fetchAgentIntel,
     fetchSnapshot,
     fetchEvents,
+    fetchTables,
+    fetchTable,
   };
 }
