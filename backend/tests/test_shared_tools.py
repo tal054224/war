@@ -6,10 +6,62 @@ Behaviors covered:
   10. _get_strategic_snapshot computes territory control % correctly
 """
 
+from contextlib import asynccontextmanager
+
 import pytest
 
-from agent.tools.shared import _fetch_intel_reports, _get_strategic_snapshot
-from tests.conftest import make_session_factory
+from agent.tools.shared import (
+    _fetch_intel_reports,
+    _get_strategic_snapshot,
+    _send_intel_report,
+)
+from tests.conftest import FakeSession, make_session_factory
+
+
+# ---------------------------------------------------------------------------
+# _send_intel_report — idempotent per (tick, sender, target, topic)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_send_intel_report_replaces_same_sender_target_topic_at_same_tick():
+    """
+    A malformed-function-call retry re-runs a whole turn, so tool calls that
+    already committed in the failed attempt run again. Publishing an order must
+    therefore be idempotent for a given (tick, sender, target, topic): the new
+    report replaces any earlier one instead of appending a duplicate.
+    """
+    executed: list[tuple[str, dict]] = []
+
+    class RecordingSession(FakeSession):
+        async def execute(self, stmt, params=None):
+            executed.append((str(stmt), params or {}))
+            return await super().execute(stmt, params)
+
+    @asynccontextmanager
+    async def factory():
+        yield RecordingSession({})
+
+    await _send_intel_report(
+        factory,
+        tick=1,
+        faction_id="red_team",
+        sender_id="red_general",
+        target_id="red_batt_north",
+        topic="direct_order",
+        content="Advance and seize the contested sectors.",
+    )
+
+    deletes = [(s, p) for s, p in executed if "DELETE" in s.upper()]
+    inserts = [(s, p) for s, p in executed if "INSERT INTO INTELLIGENCE_REPORTS" in s.upper()]
+
+    assert deletes, "expected a dedupe DELETE before insert"
+    assert inserts, "expected the report to be inserted"
+
+    dp = deletes[0][1]
+    assert dp["tick"] == 1
+    assert dp["sender"] == "red_general"
+    assert dp["target"] == "red_batt_north"
+    assert dp["topic"] == "direct_order"
 
 
 # ---------------------------------------------------------------------------

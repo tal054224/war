@@ -12,9 +12,34 @@ from sqlalchemy import text as sql_text
 async def _send_intel_report(
     session_factory, tick, faction_id, sender_id, target_id, topic, content, clearance=3
 ):
-    """Helper to send a message to the intelligence report stream."""
+    """Helper to send a message to the intelligence report stream.
+
+    Idempotent per (tick, faction, sender, target, topic): re-publishing the
+    same kind of report for the same tick REPLACES the earlier one instead of
+    appending a duplicate. This matters because a malformed-function-call retry
+    re-runs the whole agent turn, so tool calls that already committed in the
+    failed attempt execute a second time (see agent.run). Mirrors issue_order's
+    cancel-then-insert pattern for unit orders.
+    """
     async with session_factory() as session:
         async with session.begin():
+            await session.execute(
+                sql_text("""
+                    DELETE FROM intelligence_reports
+                    WHERE tick_published = :tick
+                      AND faction_id = :faction
+                      AND sender_agent_id = :sender
+                      AND target_agent_id = :target
+                      AND topic = :topic
+                """),
+                {
+                    "tick": tick,
+                    "faction": faction_id,
+                    "sender": sender_id,
+                    "target": target_id,
+                    "topic": topic,
+                },
+            )
             await session.execute(
                 sql_text("""
                     INSERT INTO intelligence_reports
