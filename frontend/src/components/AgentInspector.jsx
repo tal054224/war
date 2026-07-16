@@ -29,6 +29,7 @@ function AgentInspector({
   const [clearance, setClearance] = useState(0);
   const [reasoning, setReasoning] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
 
   // Auto-select the first agent.
   useEffect(() => {
@@ -78,14 +79,24 @@ function AgentInspector({
   );
 
   return (
-    <div className={`agent-inspector ${godMode ? 'god-mode' : ''}`}>
+    <div className={`agent-inspector ${godMode ? 'god-mode' : ''} ${collapsed ? 'collapsed' : ''}`}>
       <div className="agent-inspector-header">
         <span className="agent-inspector-title">
           🕵️ Agent Inspector {godMode && <span className="god-badge">GOD-MODE</span>}
         </span>
         <span className="agent-inspector-tick">as of Day {scrubTick}</span>
+        <button
+          className="panel-collapse-btn"
+          onClick={() => setCollapsed((c) => !c)}
+          title={collapsed ? 'Expand' : 'Collapse'}
+          aria-expanded={!collapsed}
+        >
+          {collapsed ? '▸ Expand' : '▾ Collapse'}
+        </button>
       </div>
 
+      {!collapsed && (
+      <>
       <div className="agent-inspector-selector">
         <select
           className="agent-inspector-select"
@@ -193,6 +204,8 @@ function AgentInspector({
             </section>
           )}
         </div>
+      )}
+      </>
       )}
     </div>
   );

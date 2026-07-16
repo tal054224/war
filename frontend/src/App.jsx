@@ -2,7 +2,6 @@ import { useState } from 'react';
 import TerrainMap from './components/TerrainMap';
 import SimControls from './components/SimControls';
 import GameOverOverlay from './components/GameOverOverlay';
-import DebugPanel from './components/DebugPanel';
 import Timeline from './components/Timeline';
 import AgentInspector from './components/AgentInspector';
 import GodModePanels from './components/GodModePanels';
@@ -19,7 +18,6 @@ export default function App() {
     startSimulation,
     stopSimulation,
     fetchAgentMemories,
-    fetchTickLog,
     fetchAgentReasoning,
     fetchAgentIntel,
     fetchSnapshot,
@@ -112,13 +110,6 @@ export default function App() {
           onFetchSnapshot={fetchSnapshot}
         />
       )}
-
-      {/* Debug Panel */}
-      <DebugPanel
-        gameState={gameState}
-        onFetchMemories={fetchAgentMemories}
-        onFetchTickLog={fetchTickLog}
-      />
 
       {/* Game Over Overlay */}
       {winner && showGameOver && (

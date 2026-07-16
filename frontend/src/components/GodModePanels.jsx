@@ -19,6 +19,7 @@ function GodModePanels({ events = [], scrubTick, onFetchTable, onFetchTables, on
   const [tables, setTables] = useState([]);
   const [rawTable, setRawTable] = useState('active_orders');
   const [rawRows, setRawRows] = useState([]);
+  const [collapsed, setCollapsed] = useState(false);
 
   // Combat log is derived purely from the event stream at the scrub tick.
   const combatLog = useMemo(
@@ -75,12 +76,21 @@ function GodModePanels({ events = [], scrubTick, onFetchTable, onFetchTables, on
   const raw = useMemo(() => deriveRawTable(rawRows), [rawRows]);
 
   return (
-    <div className="god-panels">
+    <div className={`god-panels ${collapsed ? 'collapsed' : ''}`}>
       <div className="god-panels-header">
         🗄️ God-mode DB Transparency <span className="god-badge">as of Day {scrubTick}</span>
         <span className="god-panels-readonly">read-only</span>
+        <button
+          className="panel-collapse-btn"
+          onClick={() => setCollapsed((c) => !c)}
+          title={collapsed ? 'Expand' : 'Collapse'}
+          aria-expanded={!collapsed}
+        >
+          {collapsed ? '▸ Expand' : '▾ Collapse'}
+        </button>
       </div>
 
+      {!collapsed && (
       <div className="god-panels-grid">
         {/* Orders queue */}
         <section className="god-panel">
@@ -181,6 +191,7 @@ function GodModePanels({ events = [], scrubTick, onFetchTable, onFetchTables, on
           )}
         </section>
       </div>
+      )}
     </div>
   );
 }

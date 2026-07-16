@@ -203,16 +203,6 @@ export function useGameState() {
     }
   }, []);
 
-  const fetchTickLog = useCallback(async (tick) => {
-    try {
-      const res = await fetch(`${API_URL}/tick-log/${tick}`);
-      return await res.json();
-    } catch (err) {
-      console.error('[API] fetch tick-log failed:', err);
-      return null;
-    }
-  }, []);
-
   // God-mode Agent Inspector (#6): the exact prompt + raw LLM response persisted
   // for an agent at a tick. 404 (no reasoning yet) resolves to null.
   const fetchAgentReasoning = useCallback(async (agentId, tick) => {
@@ -378,7 +368,6 @@ export function useGameState() {
     startSimulation,
     stopSimulation,
     fetchAgentMemories,
-    fetchTickLog,
     fetchAgentReasoning,
     fetchAgentIntel,
     fetchSnapshot,
