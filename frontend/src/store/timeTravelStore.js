@@ -37,6 +37,23 @@ export function reduceTimeTravel(state, action) {
       const index = Math.max(0, Math.min(action.index ?? 0, state.events.length));
       return { ...state, scrub: index };
     }
+    case 'SCRUB_TO_TICK': {
+      return { ...state, scrub: eventsThroughTick(state.events, action.tick) };
+    }
+    case 'STEP_TICK': {
+      const { firstTick, lastTick } = tickBounds(state);
+      const target = Math.max(
+        firstTick,
+        Math.min(lastTick, scrubTick(state) + (action.delta ?? 0))
+      );
+      return { ...state, scrub: eventsThroughTick(state.events, target) };
+    }
+    case 'STEP_EVENT': {
+      const current = state.scrub === null ? state.events.length : state.scrub;
+      const next = current + (action.delta ?? 0);
+      if (next >= state.events.length) return { ...state, scrub: null };
+      return { ...state, scrub: Math.max(0, next) };
+    }
     case 'JUMP_TO_LATEST': {
       return { ...state, scrub: null };
     }
@@ -47,6 +64,45 @@ export function reduceTimeTravel(state, action) {
 
 export function isLive(state) {
   return state.scrub === null;
+}
+
+/**
+ * Number of events at or before `tick` — i.e. the scrub index that yields the
+ * end-of-tick world. Events are recorded in tick order, so this is a count.
+ */
+function eventsThroughTick(events, tick) {
+  let count = 0;
+  for (const event of events) {
+    if (typeof event.tick === 'number' && event.tick <= tick) count += 1;
+  }
+  return count;
+}
+
+/**
+ * The tick range covered by the timeline: from the hydrated snapshot's tick
+ * through the last event's tick. With no events it collapses to a single point.
+ */
+export function tickBounds(state) {
+  const firstTick = state.snapshot?.tick ?? 0;
+  let lastTick = firstTick;
+  for (const event of state.events) {
+    if (typeof event.tick === 'number' && event.tick > lastTick) lastTick = event.tick;
+  }
+  return { firstTick, lastTick };
+}
+
+/**
+ * The tick shown at the current scrub position: the tick of the last applied
+ * event, or the snapshot's tick when no events are applied.
+ */
+export function scrubTick(state) {
+  const applied = state.scrub === null
+    ? state.events.length
+    : Math.max(0, Math.min(state.scrub, state.events.length));
+  for (let i = applied - 1; i >= 0; i -= 1) {
+    if (typeof state.events[i].tick === 'number') return state.events[i].tick;
+  }
+  return state.snapshot?.tick ?? 0;
 }
 
 /**

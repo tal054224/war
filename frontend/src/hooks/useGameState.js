@@ -4,6 +4,8 @@ import {
   reduceTimeTravel,
   deriveWorld,
   isLive as ttIsLive,
+  tickBounds,
+  scrubTick,
 } from '../store/timeTravelStore';
 
 const WS_URL = 'ws://localhost:8000/ws/game-state';
@@ -250,17 +252,63 @@ export function useGameState() {
     ttDispatch({ type: 'SCRUB_TO', index });
   }, []);
 
+  const scrubToTick = useCallback((tick) => {
+    ttDispatch({ type: 'SCRUB_TO_TICK', tick });
+  }, []);
+
+  const stepTick = useCallback((delta) => {
+    ttDispatch({ type: 'STEP_TICK', delta });
+  }, []);
+
   const jumpToLatest = useCallback(() => {
     ttDispatch({ type: 'JUMP_TO_LATEST' });
   }, []);
 
+  // --- Replay: play/pause + speed drive within-tick event animation ---
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const live = ttIsLive(ttState);
+
+  const play = useCallback(() => setPlaying(true), []);
+  const pause = useCallback(() => setPlaying(false), []);
+  const togglePlay = useCallback(() => setPlaying((p) => !p), []);
+
+  // Replay only advances while playing and still pinned in the past; once we
+  // reach the live edge there is nothing left to animate.
+  const replaying = playing && !live;
+
+  useEffect(() => {
+    if (!replaying) return undefined;
+    const id = setInterval(() => {
+      ttDispatch({ type: 'STEP_EVENT', delta: 1 });
+      // This step catches up to the live edge: stop replaying so a subsequent
+      // manual step doesn't get auto-resumed forward.
+      if (ttState.scrub === null || ttState.scrub >= ttState.events.length - 1) {
+        setPlaying(false);
+      }
+    }, Math.max(120, 1000 / speed));
+    return () => clearInterval(id);
+  }, [replaying, speed, ttState.scrub, ttState.events.length]);
+
+  const bounds = tickBounds(ttState);
   const timeline = {
     world,
     events: ttState.events,
     eventCount: ttState.events.length,
     scrub: ttState.scrub,
-    isLive: ttIsLive(ttState),
+    isLive: live,
+    currentTick: scrubTick(ttState),
+    firstTick: bounds.firstTick,
+    lastTick: bounds.lastTick,
+    playing: replaying,
+    speed,
     scrubTo,
+    scrubToTick,
+    stepTick,
+    play,
+    pause,
+    togglePlay,
+    setSpeed,
     jumpToLatest,
   };
 
