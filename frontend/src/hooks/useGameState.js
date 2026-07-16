@@ -286,13 +286,44 @@ export function useGameState() {
   }, []);
 
   // Derived, time-traveled world — a drop-in replacement for the raw gameState
-  // that reflects the current scrub position. Static fields (connections) come
-  // from the hydrated snapshot; units/sectors/factions are folded from events.
+  // that reflects the current scrub position.
+  //
+  // At the live edge the world is folded from the event stream. When scrubbed
+  // into the past we instead render that tick's persisted per-tick snapshot,
+  // which reconstructs the exact world as of that tick — unit positions AND
+  // combat-effectiveness/status, sector control, and faction stats (morale /
+  // resources) — none of which the event fold rewinds (per ADR 0001 / #4, and
+  // PRD stories 11 & 16). Static fields (connections) come from the hydrated
+  // snapshot. While a past snapshot is loading we fall back to the folded world.
+  const atLiveEdge = ttIsLive(ttState);
+  const currentScrubTick = scrubTick(ttState);
+  const [scrubWorld, setScrubWorld] = useState(null);
+
+  useEffect(() => {
+    // Only fetch when scrubbed into the past. We don't clear scrubWorld at the
+    // live edge (the memo ignores it there), which both avoids a synchronous
+    // setState and lets a re-scrub to the same tick reuse the cached snapshot.
+    if (atLiveEdge) return undefined;
+    let cancelled = false;
+    fetchSnapshot(currentScrubTick).then((snap) => {
+      if (cancelled || !snap) return;
+      setScrubWorld({ tick: snap.tick, ...snap.world });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [atLiveEdge, currentScrubTick, fetchSnapshot]);
+
   const world = useMemo(() => {
     if (!ttState.snapshot) return gameState;
     const derived = deriveWorld(ttState);
+    if (!atLiveEdge && scrubWorld && scrubWorld.tick === derived.tick) {
+      // Accurate reconstruction from the tick's own snapshot; keep the folded
+      // combat markers for that moment and the connections from hydration.
+      return { ...ttState.snapshot, ...scrubWorld, combats: derived.combats };
+    }
     return { ...ttState.snapshot, ...derived };
-  }, [ttState, gameState]);
+  }, [ttState, gameState, atLiveEdge, scrubWorld]);
 
   const scrubTo = useCallback((index) => {
     ttDispatch({ type: 'SCRUB_TO', index });
