@@ -1896,3 +1896,182 @@ body {
   border-radius: 4px;
   z-index: 2;
 }
+
+/* ============================================================
+   God-mode toggle + Agent Inspector (issue #6)
+   ============================================================ */
+
+.god-mode-toggle {
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-md);
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.god-mode-toggle:hover {
+  color: var(--text-primary);
+  border-color: var(--accent-gold);
+}
+
+.god-mode-toggle.active {
+  background: rgba(245, 158, 11, 0.15);
+  color: var(--accent-gold);
+  border-color: var(--accent-gold);
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.3);
+}
+
+.agent-inspector {
+  margin: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+
+.agent-inspector.god-mode {
+  border-color: var(--accent-gold);
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.2);
+}
+
+.agent-inspector-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.agent-inspector-title {
+  font-weight: 700;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.god-badge {
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--accent-gold);
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid var(--accent-gold);
+  border-radius: var(--radius-sm);
+  padding: 1px 6px;
+}
+
+.agent-inspector-tick {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.agent-inspector-selector {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.agent-inspector-select {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-md);
+  padding: 6px 10px;
+  font-size: 0.85rem;
+}
+
+.agent-inspector-clearance {
+  font-size: 0.75rem;
+  color: var(--accent-gold);
+}
+
+.agent-inspector-body {
+  max-height: 420px;
+  overflow-y: auto;
+  padding: 8px 14px 14px;
+}
+
+.agent-inspector-section {
+  margin-top: 12px;
+}
+
+.agent-inspector-section h4 {
+  margin: 0 0 6px;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+}
+
+.agent-inspector-empty {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-style: italic;
+  padding: 4px 0;
+}
+
+.ai-memory,
+.ai-plan,
+.ai-reflection,
+.ai-intel {
+  font-size: 0.82rem;
+  color: var(--text-primary);
+  padding: 5px 8px;
+  margin-bottom: 4px;
+  background: var(--bg-elevated);
+  border-radius: var(--radius-sm);
+  border-left: 3px solid var(--border-medium);
+}
+
+.ai-memory {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.ai-memory.memory-type-reflection { border-left-color: var(--accent-gold); }
+.ai-memory.memory-type-plan { border-left-color: var(--accent-green); }
+.ai-memory.memory-type-directive { border-left-color: var(--blue-team); }
+.ai-plan { border-left-color: var(--accent-green); }
+.ai-reflection { border-left-color: var(--accent-gold); }
+.ai-intel { border-left-color: var(--blue-team); display: flex; flex-direction: column; gap: 2px; }
+
+.ai-memory-tick,
+.ai-intel-meta {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.ai-reasoning-block {
+  margin-bottom: 8px;
+}
+
+.ai-reasoning-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--accent-gold);
+  margin-bottom: 3px;
+}
+
+.ai-reasoning-pre {
+  margin: 0;
+  padding: 8px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow-y: auto;
+}

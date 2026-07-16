@@ -411,6 +411,12 @@ class Orchestrator:
         try:
             briefing = await self._inject_memories(agent, context)
             response = await agent.run(briefing)
+            # Persist the exact prompt + raw LLM response for god-mode auditing
+            # (issue #6). The agent records the literal prompt it built in
+            # last_prompt; store the full, untruncated text in the DB.
+            await self._persist_reasoning(
+                tick, agent.agent_id, agent.last_prompt or briefing, response
+            )
             await self._log_tick(tick, "plan", agent.agent_id, "agent_response", {
                 "role": agent.role,
                 "response": response[:500],
@@ -920,6 +926,58 @@ class Orchestrator:
             "event_type": event_type,
             "detail": detail,
         })
+
+    # ------------------------------------------------------------------
+    # Agent reasoning (per-agent per-tick prompt + raw response)
+    # ------------------------------------------------------------------
+
+    async def _persist_reasoning(
+        self, tick: int, agent_id: str, prompt: str, response: str
+    ) -> None:
+        """
+        Persist the exact prompt sent to an agent and the raw LLM response for a
+        tick (issue #6), moved out of debug.log into the DB so god-mode can audit
+        the literal reasoning behind every decision. Re-running a tick overwrites
+        that tick's reasoning (idempotent per agent+tick).
+        """
+        try:
+            async with self._session_factory() as session:
+                await session.execute(
+                    sql_text("""
+                        INSERT INTO agent_reasoning (agent_id, tick, prompt, response, created_at)
+                        VALUES (:agent_id, :tick, :prompt, :response, :now)
+                        ON CONFLICT (agent_id, tick) DO UPDATE
+                            SET prompt = EXCLUDED.prompt,
+                                response = EXCLUDED.response,
+                                created_at = EXCLUDED.created_at
+                    """),
+                    {
+                        "agent_id": agent_id,
+                        "tick": tick,
+                        "prompt": prompt or "",
+                        "response": response or "",
+                        "now": datetime.now(timezone.utc).replace(tzinfo=None),
+                    },
+                )
+                await session.commit()
+        except Exception:
+            logger.exception(
+                "Failed to persist reasoning for agent %s at tick %d", agent_id, tick
+            )
+
+    async def get_reasoning(self, agent_id: str, tick: int) -> dict | None:
+        """Return the persisted {prompt, response} for an agent+tick, or None."""
+        async with self._session_factory() as session:
+            result = await session.execute(
+                sql_text("""
+                    SELECT prompt, response
+                    FROM agent_reasoning
+                    WHERE agent_id = :agent_id AND tick = :tick
+                """),
+                {"agent_id": agent_id, "tick": tick},
+            )
+            row = result.mappings().first()
+        return dict(row) if row else None
 
     # ------------------------------------------------------------------
     # World snapshots (per-tick history)

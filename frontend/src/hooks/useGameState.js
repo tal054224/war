@@ -210,6 +210,33 @@ export function useGameState() {
     }
   }, []);
 
+  // God-mode Agent Inspector (#6): the exact prompt + raw LLM response persisted
+  // for an agent at a tick. 404 (no reasoning yet) resolves to null.
+  const fetchAgentReasoning = useCallback(async (agentId, tick) => {
+    try {
+      const res = await fetch(`${API_URL}/agent/${agentId}/reasoning/${tick}`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (err) {
+      console.error('[API] fetch reasoning failed:', err);
+      return null;
+    }
+  }, []);
+
+  // Intel reports an agent received up to a tick, returned ungated; the store
+  // gates by clearance in spectator view and shows everything in god-mode (#6).
+  const fetchAgentIntel = useCallback(async (agentId, tick) => {
+    try {
+      const qs = tick != null ? `?tick=${tick}` : '';
+      const res = await fetch(`${API_URL}/agent/${agentId}/intel${qs}`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (err) {
+      console.error('[API] fetch intel failed:', err);
+      return null;
+    }
+  }, []);
+
   // Load a past tick's persisted world snapshot so the timeline can reconstruct
   // that tick without folding the whole event stream from 0 (per ADR 0001 / #4).
   const fetchSnapshot = useCallback(async (tick) => {
@@ -323,6 +350,8 @@ export function useGameState() {
     stopSimulation,
     fetchAgentMemories,
     fetchTickLog,
+    fetchAgentReasoning,
+    fetchAgentIntel,
     fetchSnapshot,
     fetchEvents,
   };

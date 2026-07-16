@@ -2,6 +2,7 @@
 
 DROP TABLE IF EXISTS tick_log CASCADE;
 DROP TABLE IF EXISTS tick_snapshots CASCADE;
+DROP TABLE IF EXISTS agent_reasoning CASCADE;
 DROP TABLE IF EXISTS game_state CASCADE;
 DROP TABLE IF EXISTS intelligence_reports CASCADE;
 DROP TABLE IF EXISTS agent_memories CASCADE;
@@ -166,4 +167,18 @@ CREATE TABLE tick_snapshots (
     tick INTEGER PRIMARY KEY,
     world JSONB NOT NULL,
     created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Table: agent_reasoning
+-- Per-agent per-tick record of the exact prompt sent to the LLM and its raw
+-- response (issue #6). Moved out of debug.log into the DB so god-mode can audit
+-- the literal reasoning behind every decision. One row per agent per tick;
+-- re-running a tick overwrites it.
+CREATE TABLE agent_reasoning (
+    agent_id VARCHAR(50) NOT NULL REFERENCES agents(agent_id),
+    tick INTEGER NOT NULL,
+    prompt TEXT NOT NULL,
+    response TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT NOW(),
+    PRIMARY KEY (agent_id, tick)
 );

@@ -57,6 +57,10 @@ class WarAgent:
         # Latest per-tick observation, stashed by the orchestrator in _phase_observe
         # and used as the retrieval query when injecting memories at plan time.
         self.last_observation: str | None = None
+        # The exact prompt (system instruction + user briefing) and raw response
+        # from the most recent run(), persisted per tick for god-mode auditing (#6).
+        self.last_prompt: str | None = None
+        self.last_response: str | None = None
 
         # Memory service (shared between the agent and orchestrator)
         self.memory = WarAgentMemory(
@@ -150,6 +154,15 @@ class WarAgent:
             self.agent_id, self.role, self._system_prompt, context,
         )
 
+        # Record the exact prompt so the orchestrator can persist it per tick for
+        # god-mode auditing (issue #6): system instruction + the user briefing.
+        self.last_prompt = (
+            "========== SYSTEM INSTRUCTION ==========\n"
+            f"{self._system_prompt}\n"
+            "========== USER MESSAGE ==========\n"
+            f"{context}"
+        )
+
         # Log approximate context size per role to track the effect of role-scoped
         # map intelligence (battalion local map vs. general/PM strategic snapshot).
         total_chars = len(self._system_prompt) + len(context)
@@ -176,6 +189,7 @@ class WarAgent:
             "Agent %s (%s) FULL RESPONSE:\n%s",
             self.agent_id, self.role, final_response,
         )
+        self.last_response = final_response
         logger.info(
             "Agent %s (%s) responded: %s",
             self.agent_id, self.role, final_response[:120],

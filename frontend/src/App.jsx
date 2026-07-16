@@ -4,6 +4,7 @@ import SimControls from './components/SimControls';
 import GameOverOverlay from './components/GameOverOverlay';
 import DebugPanel from './components/DebugPanel';
 import Timeline from './components/Timeline';
+import AgentInspector from './components/AgentInspector';
 import { useGameState } from './hooks/useGameState';
 
 export default function App() {
@@ -18,9 +19,14 @@ export default function App() {
     stopSimulation,
     fetchAgentMemories,
     fetchTickLog,
+    fetchAgentReasoning,
+    fetchAgentIntel,
   } = useGameState();
 
   const [showGameOver, setShowGameOver] = useState(true);
+  // God-mode layers full DB transparency (Agent Inspector, ungated intel, the
+  // exact prompt + raw LLM response) on top of the clean spectator view (#6).
+  const [godMode, setGodMode] = useState(false);
 
   if (!gameState) {
     return (
@@ -55,6 +61,14 @@ export default function App() {
 
           <div className="header-meta-divider" />
 
+          <button
+            className={`god-mode-toggle ${godMode ? 'active' : ''}`}
+            onClick={() => setGodMode((g) => !g)}
+            title="Toggle god-mode transparency"
+          >
+            {godMode ? '👁️ God-mode ON' : '👁️ God-mode'}
+          </button>
+
           <div className="tick-display">
             Day {gameState.tick}
           </div>
@@ -70,6 +84,17 @@ export default function App() {
 
       {/* Timeline — scrub the unified event stream */}
       <Timeline timeline={timeline} />
+
+      {/* Agent Inspector — transparency into what each agent thinks, as of the
+          scrubbed tick. God-mode layers ungated intel + prompt/raw response. */}
+      <AgentInspector
+        agents={gameState.agents}
+        scrubTick={timeline.currentTick}
+        godMode={godMode}
+        onFetchMemories={fetchAgentMemories}
+        onFetchIntel={fetchAgentIntel}
+        onFetchReasoning={fetchAgentReasoning}
+      />
 
       {/* Debug Panel */}
       <DebugPanel
