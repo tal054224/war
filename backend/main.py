@@ -227,7 +227,8 @@ def _get_game_state(db: Session) -> dict:
                 "agent_id": a.agent_id,
                 "name": a.name,
                 "role": a.role,
-                "faction_id": a.faction_id
+                "faction_id": a.faction_id,
+                "clearance_level": a.clearance_level
             } for a in agents
         ]
     }
@@ -453,6 +454,79 @@ async def get_events(from_tick: int = 0, to_tick: int | None = None):
         "to_tick": to_tick,
         "count": len(events),
         "events": events,
+    }
+
+
+@app.get("/api/agent/{agent_id}/reasoning/{tick}")
+async def get_agent_reasoning(agent_id: str, tick: int):
+    """
+    Serve the exact prompt sent to an agent and the raw LLM response for a given
+    tick (issue #6), for the god-mode Agent Inspector. 404 when no reasoning was
+    persisted for that agent+tick.
+    """
+    async with AsyncSessionLocal() as session:
+        from sqlalchemy import text as sql_text
+        result = await session.execute(
+            sql_text("""
+                SELECT prompt, response
+                FROM agent_reasoning
+                WHERE agent_id = :agent_id AND tick = :tick
+            """),
+            {"agent_id": agent_id, "tick": tick},
+        )
+        row = result.mappings().first()
+
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No reasoning for agent {agent_id} at tick {tick}",
+        )
+    return {"agent_id": agent_id, "tick": tick, "prompt": row["prompt"], "response": row["response"]}
+
+
+@app.get("/api/agent/{agent_id}/intel")
+async def get_agent_intel(agent_id: str, tick: int | None = None):
+    """
+    Return the intelligence reports an agent received, up to ``tick`` (inclusive)
+    when given. Reports are scoped to the agent's faction / direct messages but
+    returned **ungated** (including classification_level); the frontend store
+    gates by clearance in spectator view and shows everything in god-mode (#6).
+    """
+    async with AsyncSessionLocal() as session:
+        from sqlalchemy import text as sql_text
+        agent_row = (await session.execute(
+            sql_text("SELECT faction_id, clearance_level FROM agents WHERE agent_id = :agent_id"),
+            {"agent_id": agent_id},
+        )).mappings().first()
+        if agent_row is None:
+            raise HTTPException(status_code=404, detail=f"Unknown agent {agent_id}")
+
+        clause = """
+            WHERE (faction_id = :faction OR faction_id IS NULL)
+              AND (target_agent_id = :agent OR target_agent_id IS NULL)
+        """
+        params = {"faction": agent_row["faction_id"], "agent": agent_id}
+        if tick is not None:
+            clause += " AND tick_published <= :tick"
+            params["tick"] = tick
+
+        result = await session.execute(
+            sql_text(f"""
+                SELECT report_id, tick_published, classification_level,
+                       sender_agent_id, target_agent_id, topic, content
+                FROM intelligence_reports
+                {clause}
+                ORDER BY tick_published DESC, report_id DESC
+            """),
+            params,
+        )
+        rows = result.mappings().all()
+
+    return {
+        "agent_id": agent_id,
+        "clearance_level": agent_row["clearance_level"],
+        "count": len(rows),
+        "reports": [dict(r) for r in rows],
     }
 
 
