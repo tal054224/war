@@ -1416,6 +1416,13 @@ body {
   padding: 10px 16px;
   background: var(--surface, #10151c);
   border-top: 1px solid var(--border, #22303c);
+  /* Bounded + user-resizable, consistent with the inspector and god-mode
+     panels. Drag the handle in the bottom-right corner to grow/shrink. */
+  min-height: 64px;
+  max-height: 60vh;
+  flex-shrink: 0;
+  overflow: auto;
+  resize: vertical;
 }
 
 .timeline--empty {
