@@ -323,20 +323,32 @@ async def stop_simulation():
 
 
 @app.get("/api/agent/{agent_id}/memories")
-async def get_agent_memories(agent_id: str, limit: int = 50, offset: int = 0):
-    """Get paginated memories for a specific agent (for debugging)."""
+async def get_agent_memories(
+    agent_id: str, limit: int = 50, offset: int = 0, up_to_tick: int | None = None
+):
+    """
+    Get paginated memories for a specific agent. When ``up_to_tick`` is given,
+    only memories created at or before that tick are returned, so the Agent
+    Inspector shows the memory stream *as of* the scrubbed tick (issue #6)
+    rather than the newest memories of the live game.
+    """
     async with AsyncSessionLocal() as session:
         from sqlalchemy import text as sql_text
+        clause = "WHERE agent_id = :agent_id"
+        params = {"agent_id": agent_id, "limit": limit, "offset": offset}
+        if up_to_tick is not None:
+            clause += " AND tick_created <= :up_to_tick"
+            params["up_to_tick"] = up_to_tick
         result = await session.execute(
-            sql_text("""
+            sql_text(f"""
                 SELECT memory_id, tick_created, type, description,
                        importance_score, last_accessed_tick
                 FROM agent_memories
-                WHERE agent_id = :agent_id
+                {clause}
                 ORDER BY tick_created DESC, memory_id DESC
                 LIMIT :limit OFFSET :offset
             """),
-            {"agent_id": agent_id, "limit": limit, "offset": offset},
+            params,
         )
         rows = result.mappings().all()
 

@@ -46,7 +46,7 @@ function AgentInspector({
     if (!selectedAgent) return;
     setLoading(true);
     const [mem, intelData, reasoningData] = await Promise.all([
-      onFetchMemories ? onFetchMemories(selectedAgent) : null,
+      onFetchMemories ? onFetchMemories(selectedAgent, 500, scrubTick) : null,
       onFetchIntel ? onFetchIntel(selectedAgent, scrubTick) : null,
       godMode && onFetchReasoning ? onFetchReasoning(selectedAgent, scrubTick) : null,
     ]);

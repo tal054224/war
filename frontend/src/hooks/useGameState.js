@@ -190,9 +190,12 @@ export function useGameState() {
     }
   }, []);
 
-  const fetchAgentMemories = useCallback(async (agentId, limit = 50) => {
+  const fetchAgentMemories = useCallback(async (agentId, limit = 50, upToTick) => {
     try {
-      const res = await fetch(`${API_URL}/agent/${agentId}/memories?limit=${limit}`);
+      const tickParam = upToTick != null ? `&up_to_tick=${upToTick}` : '';
+      const res = await fetch(
+        `${API_URL}/agent/${agentId}/memories?limit=${limit}${tickParam}`
+      );
       return await res.json();
     } catch (err) {
       console.error('[API] fetch memories failed:', err);
