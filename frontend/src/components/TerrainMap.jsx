@@ -20,7 +20,7 @@ const nodeTypes = {
 function buildNodesAndEdges(gameState) {
   if (!gameState) return { nodes: [], edges: [] };
 
-  const { sectors, connections, units } = gameState;
+  const { sectors, connections, units, combats = [], tick } = gameState;
 
   // Group units by sector
   const unitsBySector = {};
@@ -30,6 +30,12 @@ function buildNodesAndEdges(gameState) {
     }
     unitsBySector[unit.current_sector_id].push(unit);
   }
+
+  // Sectors with a combat_result Event at the currently-derived tick light up,
+  // so battles are legible on the map as their Events arrive.
+  const combatSectors = new Set(
+    combats.filter((c) => c.tick === tick).map((c) => c.sector_id)
+  );
 
   // Build nodes — positions come from the DB (pos_x, pos_y)
   const nodes = sectors.map((sector) => {
@@ -41,6 +47,7 @@ function buildNodesAndEdges(gameState) {
         ...sector,
         units: unitsBySector[sector.sector_id] || [],
         isCapital: sector.is_capital,
+        inCombat: combatSectors.has(sector.sector_id),
       },
     };
   });

@@ -1,4 +1,10 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useReducer, useMemo } from 'react';
+import {
+  createTimeTravelState,
+  reduceTimeTravel,
+  deriveWorld,
+  isLive as ttIsLive,
+} from '../store/timeTravelStore';
 
 const WS_URL = 'ws://localhost:8000/ws/game-state';
 const REST_URL = 'http://localhost:8000/api/game-state';
@@ -11,6 +17,17 @@ export function useGameState() {
   const [gameState, setGameState] = useState(null);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState(null);
+
+  // Time-travel store: the single source of truth for the world derived from the
+  // event stream. Hydrated once per connection (snapshot + backlog), then fed
+  // live Events. Scrubbing is preserved across live updates (pinned-in-past).
+  const [ttState, ttDispatch] = useReducer(
+    reduceTimeTravel,
+    undefined,
+    createTimeTravelState
+  );
+  const snapshotRef = useRef(null);
+  const hydratedRef = useRef(false);
 
   const wsRef = useRef(null);
   const reconnectAttempt = useRef(0);
@@ -30,6 +47,9 @@ export function useGameState() {
         setConnected(true);
         setError(null);
         reconnectAttempt.current = 0;
+        // A fresh connection re-hydrates the time-travel store from scratch.
+        hydratedRef.current = false;
+        snapshotRef.current = null;
       };
 
       ws.onmessage = (event) => {
@@ -37,9 +57,32 @@ export function useGameState() {
           const message = JSON.parse(event.data);
           if (message.type === 'full_state') {
             setGameState(message.data);
+            snapshotRef.current = message.data;
+            // Hydrate the store's snapshot only on the initial connect snapshot;
+            // subsequent per-tick full_state broadcasts must not reset the scrub.
+            if (!hydratedRef.current) {
+              ttDispatch({ type: 'HYDRATE', snapshot: message.data, events: [] });
+            }
           } else if (message.type === 'partial_update') {
             setGameState((prev) => ({ ...prev, ...message.data }));
+          } else if (message.type === 'event_backlog') {
+            if (!hydratedRef.current) {
+              ttDispatch({
+                type: 'HYDRATE',
+                snapshot: snapshotRef.current,
+                events: message.events ?? [],
+              });
+              hydratedRef.current = true;
+            } else {
+              for (const ev of message.events ?? []) {
+                ttDispatch({ type: 'EVENT', event: ev });
+              }
+            }
+          } else if (message.type === 'event') {
+            ttDispatch({ type: 'EVENT', event: message });
           }
+          // tick_started / tick_completed / status_changed are lifecycle-only;
+          // world changes ride on the individual Events above.
         } catch (parseError) {
           console.error('[WS] Failed to parse message:', parseError);
         }
@@ -160,8 +203,37 @@ export function useGameState() {
     }
   }, []);
 
+  // Derived, time-traveled world — a drop-in replacement for the raw gameState
+  // that reflects the current scrub position. Static fields (connections) come
+  // from the hydrated snapshot; units/sectors/factions are folded from events.
+  const world = useMemo(() => {
+    if (!ttState.snapshot) return gameState;
+    const derived = deriveWorld(ttState);
+    return { ...ttState.snapshot, ...derived };
+  }, [ttState, gameState]);
+
+  const scrubTo = useCallback((index) => {
+    ttDispatch({ type: 'SCRUB_TO', index });
+  }, []);
+
+  const jumpToLatest = useCallback(() => {
+    ttDispatch({ type: 'JUMP_TO_LATEST' });
+  }, []);
+
+  const timeline = {
+    world,
+    events: ttState.events,
+    eventCount: ttState.events.length,
+    scrub: ttState.scrub,
+    isLive: ttIsLive(ttState),
+    scrubTo,
+    jumpToLatest,
+  };
+
   return {
     gameState,
+    world,
+    timeline,
     connected,
     error,
     advanceTick,
