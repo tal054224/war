@@ -1,6 +1,7 @@
 -- 0: Cleanup existing tables (to allow for schema changes)
 
 DROP TABLE IF EXISTS tick_log CASCADE;
+DROP TABLE IF EXISTS tick_snapshots CASCADE;
 DROP TABLE IF EXISTS game_state CASCADE;
 DROP TABLE IF EXISTS intelligence_reports CASCADE;
 DROP TABLE IF EXISTS agent_memories CASCADE;
@@ -156,3 +157,13 @@ CREATE TABLE tick_log (
 );
 
 CREATE INDEX idx_tick_log_tick ON tick_log(tick);
+
+-- Table: tick_snapshots
+-- Per-tick world history (ADR 0001): the full world (units, sector control,
+-- faction stats, active orders) captured as of each tick so any past moment can
+-- be reconstructed accurately. Snapshots over full event-sourcing for simplicity.
+CREATE TABLE tick_snapshots (
+    tick INTEGER PRIMARY KEY,
+    world JSONB NOT NULL,
+    created_at TIMESTAMP DEFAULT NOW()
+);

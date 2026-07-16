@@ -91,3 +91,24 @@ export function deriveWorld(state) {
 
   return { tick, units, sectors, factions, combats };
 }
+
+/**
+ * Reconstruct a single tick's world from *its own* snapshot plus that tick's
+ * Events (per ADR 0001 / issue #4). The snapshot is the world at the start of
+ * the tick; the events animate on top. This lets the timeline jump to an
+ * arbitrary past tick without folding the entire event stream from tick 0.
+ *
+ * Pure: never mutates the passed-in snapshot. Pass `upTo` to apply only a prefix
+ * of the tick's events (within-tick scrubbing); omit it for the end-of-tick world.
+ */
+export function reconstructTick(snapshot, events, upTo) {
+  let state = reduceTimeTravel(createTimeTravelState(), {
+    type: 'HYDRATE',
+    snapshot,
+    events: events ?? [],
+  });
+  if (upTo != null) {
+    state = reduceTimeTravel(state, { type: 'SCRUB_TO', index: upTo });
+  }
+  return deriveWorld(state);
+}

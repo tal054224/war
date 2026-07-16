@@ -3,7 +3,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -376,6 +376,83 @@ async def get_tick_log(tick: int):
             }
             for r in rows
         ],
+    }
+
+
+@app.get("/api/snapshot/{tick}")
+async def get_snapshot(tick: int):
+    """
+    Return the persisted per-tick world snapshot (units, sector control,
+    factions, active orders) for a requested tick, so the time-travel store can
+    hydrate any past tick and reconstruct that tick's world (per ADR 0001).
+    """
+    async with AsyncSessionLocal() as session:
+        from sqlalchemy import text as sql_text
+        result = await session.execute(
+            sql_text("SELECT tick, world FROM tick_snapshots WHERE tick = :tick"),
+            {"tick": tick},
+        )
+        row = result.mappings().first()
+
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"No snapshot for tick {tick}")
+
+    world = row["world"]
+    if isinstance(world, str):
+        world = json.loads(world)
+    return {"tick": row["tick"], "world": world}
+
+
+@app.get("/api/events")
+async def get_events(from_tick: int = 0, to_tick: int | None = None):
+    """
+    Return the canonical Event stream (tick_log) for a tick range [from_tick,
+    to_tick], ordered as written. ``to_tick`` omitted means "up to the latest".
+    The store applies these events on top of a tick's snapshot.
+    """
+    async with AsyncSessionLocal() as session:
+        from sqlalchemy import text as sql_text
+        if to_tick is None:
+            clause = "WHERE tick >= :from_tick"
+            params = {"from_tick": from_tick}
+        else:
+            clause = "WHERE tick >= :from_tick AND tick <= :to_tick"
+            params = {"from_tick": from_tick, "to_tick": to_tick}
+        result = await session.execute(
+            sql_text(f"""
+                SELECT log_id, tick, phase, agent_id, event_type, detail
+                FROM tick_log
+                {clause}
+                ORDER BY log_id
+            """),
+            params,
+        )
+        rows = result.mappings().all()
+
+    events = []
+    for r in rows:
+        detail = r["detail"]
+        if isinstance(detail, str):
+            try:
+                detail = json.loads(detail)
+            except (ValueError, TypeError):
+                detail = {}
+        elif detail is None:
+            detail = {}
+        events.append({
+            "log_id": r["log_id"],
+            "tick": r["tick"],
+            "phase": r["phase"],
+            "agent_id": r["agent_id"],
+            "event_type": r["event_type"],
+            "detail": detail,
+        })
+
+    return {
+        "from_tick": from_tick,
+        "to_tick": to_tick,
+        "count": len(events),
+        "events": events,
     }
 
 
