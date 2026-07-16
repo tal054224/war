@@ -115,7 +115,7 @@ async def _get_local_map(
             )
             neighbor_dynamic = {r["sector_id"]: r for r in result.mappings().all()}
 
-    lines = ["=== LOCAL TACTICAL FACTS ===", "", "YOUR UNITS:"]
+    lines = ["=== LOCAL TACTICAL FACTS ===", "YOUR UNITS:"]
     for u in own_units:
         eff = u["combat_effectiveness"]
         emoji = "🟢" if eff >= 70 else "🟡" if eff >= 40 else "🔴"

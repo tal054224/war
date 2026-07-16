@@ -282,7 +282,7 @@ class Orchestrator:
             if detail.get("faction_a") == agent.faction_id or detail.get("faction_b") == agent.faction_id:
                 relevant_combats.append(detail)
 
-        lines = [f"=== Situation Report — Tick {tick} ===\n"]
+        lines = [f"=== Situation Report — Tick {tick} ==="]
 
         if agent.role == "battalion_cmdr":
             local_map = await _get_local_map(

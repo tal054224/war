@@ -151,7 +151,7 @@ async def _get_strategic_snapshot(session_factory, faction_id) -> str:
         if total_units else 0.0
     )
 
-    lines = ["=== STRATEGIC FACTS ===", ""]
+    lines = ["=== STRATEGIC FACTS ==="]
     lines.append(f"territory_control_pct={round(own_sectors / total_sectors * 100, 1)}")
     lines.append(f"sectors_owned={own_sectors}")
     lines.append(f"sectors_total={total_sectors}")
