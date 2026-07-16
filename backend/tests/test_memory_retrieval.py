@@ -10,12 +10,16 @@ from types import SimpleNamespace
 
 import pytest
 
+import agent.memory as memory_mod
 from agent.memory import (
     MEMORY_CONTEXT_BUDGET_CHARS,
+    MEMORY_CONTEXT_MAX_CANDIDATES,
+    MEMORY_CONTEXT_MIN_MEMORY_CHARS,
+    PLAN_DEDUP_MIN_SIMILARITY,
     WarAgentMemory,
     resolve_memory_budget,
 )
-from core.orchestrator import Orchestrator
+from core.orchestrator import Orchestrator, _extract_intent
 
 from .conftest import make_session_factory
 
@@ -59,6 +63,31 @@ async def test_retrieve_for_context_empty_returns_empty_string():
     mem.retrieve = fake_retrieve
     result = await mem.retrieve_for_context("query", budget_chars=4000)
     assert result == ""
+
+
+async def test_retrieve_for_context_candidate_ceiling_scales_with_budget():
+    """The DB fetch cap is derived from the budget, not a fixed number, so a large
+    per-agent budget can pull proportionally more candidates (up to the hard max)."""
+    mem = _make_memory()
+    seen_top_k: list[int] = []
+
+    async def fake_retrieve(query, top_k, update_access=True):
+        seen_top_k.append(top_k)
+        return []
+
+    mem.retrieve = fake_retrieve
+
+    # Small budget -> small fetch (budget // MIN_MEMORY_CHARS).
+    await mem.retrieve_for_context("q", budget_chars=400)
+    assert seen_top_k[-1] == 400 // MEMORY_CONTEXT_MIN_MEMORY_CHARS
+
+    # Large budget -> larger fetch, but capped at the hard max.
+    await mem.retrieve_for_context("q", budget_chars=10_000_000)
+    assert seen_top_k[-1] == MEMORY_CONTEXT_MAX_CANDIDATES
+
+    # Explicit top_k always wins.
+    await mem.retrieve_for_context("q", budget_chars=400, top_k=7)
+    assert seen_top_k[-1] == 7
 
 
 async def test_retrieve_for_context_honors_budget_and_marks_only_used():
@@ -186,3 +215,115 @@ async def test_inject_memories_returns_context_unchanged_when_no_memories():
 
     result = await orch._inject_memories(agent, "CONTEXT TEXT")
     assert result == "CONTEXT TEXT"
+
+
+# ---------------------------------------------------------------------------
+# _extract_intent — pull the rationale line the agent emits
+# ---------------------------------------------------------------------------
+
+def test_extract_intent_parses_marker_line():
+    resp = "I have issued orders.\nINTENT: hold the north line to screen the capital"
+    assert _extract_intent(resp) == "hold the north line to screen the capital"
+
+
+def test_extract_intent_is_case_insensitive_and_trimmed():
+    assert _extract_intent("intent:   push armor east   ") == "push armor east"
+
+
+def test_extract_intent_falls_back_to_full_response_without_marker():
+    assert _extract_intent("Orders issued, no marker.") == "Orders issued, no marker."
+
+
+def test_extract_intent_empty_returns_empty():
+    assert _extract_intent("") == ""
+
+
+# ---------------------------------------------------------------------------
+# store_plan — dedup-aware plan-memory storage
+# ---------------------------------------------------------------------------
+
+def _memory_with_dedup_row(similarity_rows):
+    """Memory whose dedup SELECT (aliased 'AS similarity') returns the given rows."""
+    factory = make_session_factory({"AS similarity": similarity_rows})
+    return WarAgentMemory("a1", "pm", 5, factory)
+
+
+async def test_store_plan_empty_intent_returns_none_without_embedding(monkeypatch):
+    called = False
+
+    async def fake_embed(text):
+        nonlocal called
+        called = True
+        return [0.0]
+
+    monkeypatch.setattr(memory_mod.embedding, "embed", fake_embed)
+    mem = _memory_with_dedup_row([])
+    assert await mem.store_plan("   ") is None
+    assert called is False  # short-circuits before embedding
+
+
+async def test_store_plan_skips_near_duplicate(monkeypatch):
+    async def fake_embed(text):
+        return [0.1, 0.2, 0.3]
+
+    monkeypatch.setattr(memory_mod.embedding, "embed", fake_embed)
+    # Most recent plan is essentially identical.
+    mem = _memory_with_dedup_row([{"similarity": PLAN_DEDUP_MIN_SIMILARITY + 0.01}])
+
+    created = []
+
+    async def fake_create(*a, **k):
+        created.append((a, k))
+        return {"memory_id": 99}
+
+    mem.create_memory = fake_create
+
+    assert await mem.store_plan("hold the north line") is None
+    assert created == []  # duplicate -> not stored
+
+
+async def test_store_plan_stores_when_no_prior_plan(monkeypatch):
+    async def fake_embed(text):
+        return [0.4, 0.5]
+
+    monkeypatch.setattr(memory_mod.embedding, "embed", fake_embed)
+    mem = _memory_with_dedup_row([])  # no prior plan row
+
+    created = []
+
+    async def fake_create(description, memory_type="observation", importance=None, embedding_vector=None):
+        created.append(
+            {"description": description, "memory_type": memory_type, "embedding_vector": embedding_vector}
+        )
+        return {"memory_id": 1}
+
+    mem.create_memory = fake_create
+
+    result = await mem.store_plan("  push armor east  ")
+    assert result == {"memory_id": 1}
+    assert len(created) == 1
+    # Trimmed, typed as plan, and reuses the precomputed embedding (no re-embed).
+    assert created[0]["description"] == "push armor east"
+    assert created[0]["memory_type"] == "plan"
+    assert created[0]["embedding_vector"] == [0.4, 0.5]
+
+
+async def test_store_plan_stores_when_intent_changed(monkeypatch):
+    async def fake_embed(text):
+        return [0.9, 0.1]
+
+    monkeypatch.setattr(memory_mod.embedding, "embed", fake_embed)
+    # Prior plan exists but is dissimilar (below the dedup threshold).
+    mem = _memory_with_dedup_row([{"similarity": 0.20}])
+
+    created = []
+
+    async def fake_create(description, memory_type="observation", importance=None, embedding_vector=None):
+        created.append(description)
+        return {"memory_id": 2}
+
+    mem.create_memory = fake_create
+
+    result = await mem.store_plan("retreat armor to the pass")
+    assert result == {"memory_id": 2}
+    assert created == ["retreat armor to the pass"]

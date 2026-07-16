@@ -44,6 +44,23 @@ WAR_AGENT_MODEL = os.getenv("WAR_AGENT_MODEL", "gemini-2.5-flash-lite")
 #   agents.memory_budget_chars -> MEMORY_CONTEXT_BUDGET_CHARS env -> this default.
 MEMORY_CONTEXT_BUDGET_CHARS = int(os.getenv("MEMORY_CONTEXT_BUDGET_CHARS", "4000"))
 
+# The budget-bounded context retrieval fetches a bounded number of candidate
+# memories, then packs as many as the char budget holds. The candidate count is
+# DERIVED from the budget (below) rather than a fixed magic number, so the char
+# budget is always what binds — even for an agent with a large custom budget.
+#   - MIN_MEMORY_CHARS: conservative floor on a rendered memory line's length.
+#     budget // this = the most memories a full budget could possibly hold.
+#   - MAX_CANDIDATES: hard safety cap on rows fetched (protects DB/embedding cost
+#     as the memory stream grows over a long game).
+MEMORY_CONTEXT_MIN_MEMORY_CHARS = int(os.getenv("MEMORY_CONTEXT_MIN_MEMORY_CHARS", "40"))
+MEMORY_CONTEXT_MAX_CANDIDATES = int(os.getenv("MEMORY_CONTEXT_MAX_CANDIDATES", "200"))
+
+# When an agent stores its commander's-intent as a 'plan' memory, skip it if it is
+# nearly identical to its most recent plan (cosine similarity >= this). This keeps
+# the memory stream a log of decisions and pivots rather than a per-tick heartbeat
+# of the same standing intent ("hold the line" repeated every tick).
+PLAN_DEDUP_MIN_SIMILARITY = float(os.getenv("PLAN_DEDUP_MIN_SIMILARITY", "0.93"))
+
 
 def resolve_memory_budget(per_agent_value: int | None) -> int:
     """
@@ -177,15 +194,17 @@ class WarAgentMemory(BaseMemoryService):
         description: str,
         memory_type: str = "observation",
         importance: int | None = None,
+        embedding_vector: list[float] | None = None,
     ) -> dict:
         """
         Create a new memory entry:
-        1. Embed the text via Vertex AI
+        1. Embed the text via Vertex AI (unless a precomputed vector is supplied)
         2. Score importance via LLM (if not provided)
         3. INSERT into agent_memories
         """
-        # 1. Generate embedding
-        vector = await embedding.embed(description)
+        # 1. Generate embedding (reuse a precomputed one when the caller already
+        #    embedded the text, e.g. store_plan's dedup check, to avoid re-embedding)
+        vector = embedding_vector if embedding_vector is not None else await embedding.embed(description)
 
         # 2. Score importance
         if importance is None:
@@ -228,6 +247,54 @@ class WarAgentMemory(BaseMemoryService):
             "importance_score": importance,
             "tick_created": self._tick,
         }
+
+    async def store_plan(self, intent: str) -> dict | None:
+        """
+        Store an agent's commander's-intent as a 'plan' memory, unless it is a
+        near-duplicate of its most recent plan.
+
+        Plans capture WHY the agent acted (the durable rationale), so on later
+        ticks it can recall its own strategic reasoning instead of re-deriving
+        intent from the board. Because agents plan every tick, standing intent
+        that hasn't changed ("keep holding the north line") would otherwise pile
+        up as dozens of near-identical memories, drowning genuine pivots and
+        inflating retrieval/reflection noise. We embed once, compare to the most
+        recent plan, and skip if cosine similarity >= PLAN_DEDUP_MIN_SIMILARITY.
+
+        Returns the created memory dict, or None if skipped as a duplicate.
+        """
+        intent = (intent or "").strip()
+        if not intent:
+            return None
+
+        # Embed once; reuse for both the dedup check and (if kept) the insert.
+        vector = await embedding.embed(intent)
+
+        async with self._session_factory() as session:
+            result = await session.execute(
+                sql_text("""
+                    SELECT 1.0 - (embedding <=> CAST(:emb AS vector)) AS similarity
+                    FROM agent_memories
+                    WHERE agent_id = :agent_id
+                      AND type = 'plan'
+                      AND embedding IS NOT NULL
+                    ORDER BY tick_created DESC, memory_id DESC
+                    LIMIT 1
+                """),
+                {"emb": str(vector), "agent_id": self._agent_id},
+            )
+            last = result.first()
+
+        if last is not None and last["similarity"] >= PLAN_DEDUP_MIN_SIMILARITY:
+            logger.info(
+                "Plan memory skipped (duplicate, sim=%.3f) for %s: %s",
+                last["similarity"], self._agent_id, intent[:80],
+            )
+            return None
+
+        return await self.create_memory(
+            intent, memory_type="plan", embedding_vector=vector
+        )
 
     async def retrieve(self, query: str, top_k: int = 10, update_access: bool = True) -> list[dict]:
         """
@@ -326,14 +393,25 @@ class WarAgentMemory(BaseMemoryService):
         - Ranks by the existing 3-signal composite score (recency × importance ×
           relevance). All memory types are eligible (paper-faithful).
         - Walks the ranked list and includes memories until the next one would push
-          the block past `budget_chars`, then stops (hard cap). `top_k` (defaults to
-          RETRIEVAL_TOP_K) is a safety ceiling on how many candidates are fetched.
+          the block past `budget_chars`, then stops (hard cap). The number of
+          memories included is therefore DYNAMIC: many small memories or few large
+          ones, whatever the budget holds.
+        - `top_k` caps how many candidates are fetched from the DB. When not given,
+          it is DERIVED from the budget (budget // MIN_MEMORY_CHARS, capped at
+          MAX_CANDIDATES) so the char budget — not an arbitrary fixed count — is
+          always what actually binds, even for agents with large custom budgets.
         - Only the memories that actually fit are marked as accessed, so dropped
           candidates don't get their recency inflated.
 
         Returns an empty string when there are no memories.
         """
-        ceiling = top_k if top_k is not None else RETRIEVAL_TOP_K
+        if top_k is not None:
+            ceiling = top_k
+        else:
+            ceiling = min(
+                max(budget_chars // MEMORY_CONTEXT_MIN_MEMORY_CHARS, 1),
+                MEMORY_CONTEXT_MAX_CANDIDATES,
+            )
         candidates = await self.retrieve(query, top_k=ceiling, update_access=False)
         if not candidates:
             return ""

@@ -32,6 +32,33 @@ logger = logging.getLogger(__name__)
 
 MAX_TICKS = int(os.getenv("MAX_TICKS", "50"))
 
+# Appended to every planning briefing so the agent emits its rationale explicitly.
+# We store this single line as the agent's 'plan' memory (see _extract_intent /
+# WarAgentMemory.store_plan) instead of scraping the whole free-form response,
+# guaranteeing the "why" is captured, concise, and separate from the mechanical
+# orders (which already live in active_orders).
+_INTENT_INSTRUCTION = (
+    "\n\nWhen you are finished, end your reply with a single line in exactly this "
+    "format:\nINTENT: <one concise sentence explaining WHY you made these decisions "
+    "this tick>"
+)
+
+
+def _extract_intent(response: str) -> str:
+    """
+    Pull the 'INTENT: ...' line the agent is asked to emit as its rationale.
+
+    Falls back to the trimmed full response if the agent didn't follow the format,
+    so a non-compliant tick still stores some signal rather than nothing.
+    """
+    if not response:
+        return ""
+    for line in response.splitlines():
+        stripped = line.strip()
+        if stripped.upper().startswith("INTENT:"):
+            return stripped[len("INTENT:"):].strip()
+    return response.strip()
+
 
 class Orchestrator:
     """
@@ -294,6 +321,7 @@ class Orchestrator:
                 f"to your theater general.\n\n"
                 f"Start by calling read_intel_reports() to see the latest intelligence, "
                 f"then issue_directive() to your general."
+                + _INTENT_INSTRUCTION
             )
             pm_tasks[aid] = asyncio.create_task(self._run_agent_safe(agent, context, tick))
 
@@ -315,6 +343,7 @@ class Orchestrator:
                 f"then assign an objective to each of your battalion commanders and "
                 f"send a situation report back to the PM.\n\n"
                 f"Start by calling read_directives() and get_strategic_map()."
+                + _INTENT_INSTRUCTION
             )
             general_tasks[aid] = asyncio.create_task(self._run_agent_safe(agent, context, tick))
 
@@ -336,6 +365,7 @@ class Orchestrator:
                 f"and unit status, then issue orders to your units and send a situation "
                 f"report back to your general.\n\n"
                 f"Start by calling read_directives(), get_local_map(), and request_unit_status()."
+                + _INTENT_INSTRUCTION
             )
             battalion_tasks[aid] = asyncio.create_task(self._run_agent_safe(agent, context, tick))
 
@@ -379,12 +409,14 @@ class Orchestrator:
                 "role": agent.role,
                 "response": response[:500],
             })
-            # Persist the agent's own decision + rationale as a memory so that on
-            # future ticks it can recall WHY it acted — not just re-derive intent
-            # from the board state. Without this, only injected observations and
-            # reflections are stored, and the agent's reasoning is lost each tick.
-            if response and response.strip():
-                await agent.memory.create_memory(response, memory_type="plan")
+            # Persist the agent's own rationale as a 'plan' memory so that on future
+            # ticks it can recall WHY it acted — not just re-derive intent from the
+            # board. We store the explicit INTENT line (see _INTENT_INSTRUCTION)
+            # rather than the whole response, and store_plan skips near-duplicate
+            # standing intent so the stream logs pivots, not per-tick repeats.
+            intent = _extract_intent(response)
+            if intent:
+                await agent.memory.store_plan(intent)
             return response
         except Exception as e:
             logger.exception("Agent %s failed during planning", agent.agent_id)
