@@ -181,6 +181,63 @@ body {
   position: relative;
 }
 
+/* ===== Vertical split (resizable map / live-section divider) ===== */
+.vsplit {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.vsplit-top {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.vsplit-gutter {
+  flex-shrink: 0;
+  height: 10px;
+  cursor: row-resize;
+  background: var(--bg-secondary);
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+
+.vsplit-gutter:hover {
+  background: var(--border-subtle);
+}
+
+.vsplit-grip {
+  width: 44px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--text-muted);
+  opacity: 0.6;
+}
+
+.vsplit-gutter:hover .vsplit-grip {
+  opacity: 1;
+}
+
+.vsplit-bottom {
+  flex-shrink: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.cockpit-bottom {
+  display: flex;
+  flex-direction: column;
+}
+
 /* ===== React Flow Overrides ===== */
 .react-flow__background {
   background: var(--bg-primary) !important;
@@ -1416,13 +1473,7 @@ body {
   padding: 10px 16px;
   background: var(--surface, #10151c);
   border-top: 1px solid var(--border, #22303c);
-  /* Bounded + user-resizable, consistent with the inspector and god-mode
-     panels. Drag the handle in the bottom-right corner to grow/shrink. */
-  min-height: 64px;
-  max-height: 60vh;
   flex-shrink: 0;
-  overflow: auto;
-  resize: vertical;
 }
 
 .timeline--empty {
