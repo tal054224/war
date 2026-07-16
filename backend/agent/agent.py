@@ -24,6 +24,35 @@ logger = logging.getLogger(__name__)
 WAR_AGENT_MODEL = os.getenv("WAR_AGENT_MODEL", "gemini-2.5-flash-lite")
 
 
+def select_agent_response(events) -> str:
+    """
+    Pick the agent's response text from an ADK event stream.
+
+    Gemini often narrates its reasoning in the SAME turn it emits a tool call
+    (a `text` part and a `function_call` part together). That event is not the
+    "final response" — ADK still has to run the tool — and the post-tool
+    follow-up turn frequently returns an empty text part. Reading only the
+    `is_final_response()` event therefore loses the model's actual narration and
+    yields an empty string.
+
+    So we accumulate text from every event, and prefer the final turn's text only
+    when it is non-empty, otherwise fall back to the accumulated narration.
+    """
+    collected: list[str] = []
+    final_response = ""
+    for event in events:
+        if not (event.content and event.content.parts):
+            continue
+        text_parts = [
+            p.text for p in event.content.parts if getattr(p, "text", None)
+        ]
+        if text_parts:
+            collected.extend(text_parts)
+        if event.is_final_response() and text_parts:
+            final_response = " ".join(text_parts)
+    return final_response or " ".join(collected)
+
+
 class WarAgent:
     """
     A simulation agent backed by ADK Agent + Runner + WarAgentMemory.
@@ -171,18 +200,17 @@ class WarAgent:
             self.agent_id, self.role, total_chars, total_chars // 4,
         )
 
-        final_response = ""
-        async for event in self._runner.run_async(
-            user_id=self.agent_id,
-            session_id=session.id,
-            new_message=user_content,
-        ):
-            if event.is_final_response() and event.content and event.content.parts:
-                text_parts = [
-                    p.text for p in event.content.parts
-                    if hasattr(p, "text") and p.text
-                ]
-                final_response = " ".join(text_parts)
+        # Accumulate text across the whole event stream (see
+        # `select_agent_response` for why the final event alone is not enough).
+        events = [
+            event
+            async for event in self._runner.run_async(
+                user_id=self.agent_id,
+                session_id=session.id,
+                new_message=user_content,
+            )
+        ]
+        final_response = select_agent_response(events)
 
         # Log the full response for debugging
         logger.debug(

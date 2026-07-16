@@ -1,0 +1,59 @@
+"""
+Regression test for capturing an agent's response text from the ADK event stream.
+
+Reproduces the observed bug (see debug logs): Gemini narrates its reasoning in
+the same turn it emits a tool call, and the post-tool follow-up turn returns an
+empty text part. Reading only the `is_final_response()` event lost the narration
+and produced an empty response. `select_agent_response` must preserve it.
+"""
+
+from agent.agent import select_agent_response
+
+
+class FakePart:
+    def __init__(self, text=None, function_call=None):
+        self.text = text
+        self.function_call = function_call
+
+
+class FakeContent:
+    def __init__(self, parts):
+        self.parts = parts
+
+
+class FakeEvent:
+    def __init__(self, parts, is_final):
+        self.content = FakeContent(parts) if parts is not None else None
+        self._is_final = is_final
+
+    def is_final_response(self):
+        return self._is_final
+
+
+def test_keeps_narration_emitted_alongside_a_tool_call_when_final_turn_is_empty():
+    # Turn 1: text + function_call together — NOT final (the tool still runs).
+    turn1 = FakeEvent(
+        parts=[
+            FakePart(text="I will also ask for a situation report from both generals."),
+            FakePart(function_call={"name": "request_situation_report"}),
+        ],
+        is_final=False,
+    )
+    # Turn 2 (after the tool ran): empty text, and this is the final response.
+    turn2 = FakeEvent(parts=[FakePart(text="")], is_final=True)
+
+    assert select_agent_response([turn1, turn2]) == (
+        "I will also ask for a situation report from both generals."
+    )
+
+
+def test_prefers_the_final_turn_text_when_present():
+    turn1 = FakeEvent(parts=[FakePart(text="thinking…")], is_final=False)
+    turn2 = FakeEvent(parts=[FakePart(text="Final decision: hold the line.")], is_final=True)
+
+    assert select_agent_response([turn1, turn2]) == "Final decision: hold the line."
+
+
+def test_returns_empty_string_when_no_text_is_produced():
+    only_call = FakeEvent(parts=[FakePart(function_call={"name": "noop"})], is_final=True)
+    assert select_agent_response([only_call]) == ""
