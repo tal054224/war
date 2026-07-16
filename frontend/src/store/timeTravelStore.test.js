@@ -259,6 +259,19 @@ describe('timeTravelStore — tick bounds and current tick (slice 4)', () => {
     });
     expect(tickBounds(state)).toEqual({ firstTick: 0, lastTick: 0 });
   });
+
+  it('tickBounds starts at the earliest event tick even when the snapshot is a later (live) tick', () => {
+    // In production the store hydrates from the *current* world snapshot, whose
+    // tick is the latest — but the timeline must still scrub back to the war's
+    // first event, not stop at the snapshot tick.
+    const liveSnapshot = { ...snapshot, tick: 5 };
+    const state = reduceTimeTravel(createTimeTravelState(), {
+      type: 'HYDRATE',
+      snapshot: liveSnapshot,
+      events,
+    });
+    expect(tickBounds(state)).toEqual({ firstTick: 1, lastTick: 5 });
+  });
 });
 
 describe('timeTravelStore — scrubTick reports the current tick (slice 4)', () => {

@@ -79,15 +79,24 @@ function eventsThroughTick(events, tick) {
 }
 
 /**
- * The tick range covered by the timeline: from the hydrated snapshot's tick
- * through the last event's tick. With no events it collapses to a single point.
+ * The tick range covered by the timeline. `firstTick` is the earliest tick the
+ * timeline can scrub to — the first event's tick, or the snapshot's tick when
+ * there are no events. In production the store hydrates from the *current* world
+ * snapshot (a late tick), so the snapshot tick must NOT floor the range, or the
+ * slider couldn't scrub back before it. `lastTick` is the latest of the snapshot
+ * tick and the last event's tick.
  */
 export function tickBounds(state) {
-  const firstTick = state.snapshot?.tick ?? 0;
-  let lastTick = firstTick;
+  const snapshotTick = state.snapshot?.tick ?? 0;
+  let firstTick = null;
+  let lastTick = snapshotTick;
   for (const event of state.events) {
-    if (typeof event.tick === 'number' && event.tick > lastTick) lastTick = event.tick;
+    if (typeof event.tick !== 'number') continue;
+    if (firstTick === null || event.tick < firstTick) firstTick = event.tick;
+    if (event.tick > lastTick) lastTick = event.tick;
   }
+  if (firstTick === null) firstTick = snapshotTick;
+  else firstTick = Math.min(firstTick, snapshotTick);
   return { firstTick, lastTick };
 }
 
