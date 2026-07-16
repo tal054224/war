@@ -1832,6 +1832,47 @@ body {
   background: #1aa768;
 }
 
+.timeline-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.timeline-btn {
+  background: var(--surface-2, #1a2430);
+  color: var(--text, #d7e2ee);
+  border: 1px solid var(--border, #22303c);
+  border-radius: 4px;
+  padding: 2px 9px;
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.timeline-btn:hover:not(:disabled) {
+  border-color: #21c07a;
+  color: #21c07a;
+}
+
+.timeline-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.timeline-play {
+  font-weight: 700;
+}
+
+.timeline-speed {
+  background: var(--surface-2, #1a2430);
+  color: var(--text, #d7e2ee);
+  border: 1px solid var(--border, #22303c);
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
 /* --- Combat highlight on the map (combat_result Events) --- */
 .sector-node.in-combat {
   box-shadow: 0 0 0 2px #ff5a3c, 0 0 18px rgba(255, 90, 60, 0.55);

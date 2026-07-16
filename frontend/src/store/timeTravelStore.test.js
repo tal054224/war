@@ -5,6 +5,8 @@ import {
   deriveWorld,
   reconstructTick,
   isLive,
+  tickBounds,
+  scrubTick,
 } from './timeTravelStore';
 
 const snapshot = {
@@ -207,5 +209,143 @@ describe('timeTravelStore — reconstructing a tick from its own snapshot', () =
     reconstructTick(startSnapshot, tickEvents);
     expect(startSnapshot.units[0].current_sector_id).toBe('home');
     expect(startSnapshot.sectors.find((s) => s.sector_id === 'east').controlling_faction_id).toBe('red');
+  });
+});
+
+describe('timeTravelStore — tick-based navigation and replay (slice 4)', () => {
+  // A war spanning ticks 1 and 2 (snapshot is the tick-0 world).
+  const events = [
+    { tick: 1, event_type: 'unit_moved', detail: { unit_id: 'u1', from: 'home', to: 'east' } },
+    { tick: 2, event_type: 'sector_captured', detail: { sector_id: 'east', from: 'red', to: 'blue' } },
+    { tick: 2, event_type: 'unit_moved', detail: { unit_id: 'u1', from: 'east', to: 'home' } },
+  ];
+
+  function war(evts = events) {
+    return reduceTimeTravel(createTimeTravelState(), {
+      type: 'HYDRATE',
+      snapshot,
+      events: evts,
+    });
+  }
+
+  it('SCRUB_TO_TICK pins the world to the end-of-tick state', () => {
+    const state = reduceTimeTravel(war(), { type: 'SCRUB_TO_TICK', tick: 1 });
+
+    // End of tick 1: the move happened, the capture (tick 2) has not.
+    const world = deriveWorld(state);
+    expect(world.units.find((u) => u.unit_id === 'u1').current_sector_id).toBe('east');
+    expect(world.sectors.find((s) => s.sector_id === 'east').controlling_faction_id).toBe('red');
+    expect(isLive(state)).toBe(false);
+  });
+});
+
+describe('timeTravelStore — tick bounds and current tick (slice 4)', () => {
+  const events = [
+    { tick: 1, event_type: 'unit_moved', detail: { unit_id: 'u1', from: 'home', to: 'east' } },
+    { tick: 2, event_type: 'unit_moved', detail: { unit_id: 'u1', from: 'east', to: 'home' } },
+  ];
+  const war = () =>
+    reduceTimeTravel(createTimeTravelState(), { type: 'HYDRATE', snapshot, events });
+
+  it('tickBounds spans the snapshot tick through the last event tick', () => {
+    expect(tickBounds(war())).toEqual({ firstTick: 0, lastTick: 2 });
+  });
+
+  it('tickBounds with no events is a single point at the snapshot tick', () => {
+    const state = reduceTimeTravel(createTimeTravelState(), {
+      type: 'HYDRATE',
+      snapshot,
+      events: [],
+    });
+    expect(tickBounds(state)).toEqual({ firstTick: 0, lastTick: 0 });
+  });
+});
+
+describe('timeTravelStore — scrubTick reports the current tick (slice 4)', () => {
+  const events = [
+    { tick: 1, event_type: 'unit_moved', detail: { unit_id: 'u1', from: 'home', to: 'east' } },
+    { tick: 2, event_type: 'unit_moved', detail: { unit_id: 'u1', from: 'east', to: 'home' } },
+  ];
+  const war = () =>
+    reduceTimeTravel(createTimeTravelState(), { type: 'HYDRATE', snapshot, events });
+
+  it('at the live edge, scrubTick is the last tick', () => {
+    expect(scrubTick(war())).toBe(2);
+  });
+
+  it('pinned to a past tick, scrubTick is that tick', () => {
+    const state = reduceTimeTravel(war(), { type: 'SCRUB_TO_TICK', tick: 1 });
+    expect(scrubTick(state)).toBe(1);
+  });
+
+  it('pinned before any events, scrubTick is the snapshot tick', () => {
+    const state = reduceTimeTravel(war(), { type: 'SCRUB_TO', index: 0 });
+    expect(scrubTick(state)).toBe(0);
+  });
+});
+
+describe('timeTravelStore — STEP_TICK replay control (slice 4)', () => {
+  const events = [
+    { tick: 1, event_type: 'unit_moved', detail: { unit_id: 'u1', from: 'home', to: 'east' } },
+    { tick: 2, event_type: 'unit_moved', detail: { unit_id: 'u1', from: 'east', to: 'home' } },
+    { tick: 3, event_type: 'unit_moved', detail: { unit_id: 'u1', from: 'home', to: 'east' } },
+  ];
+  const war = () =>
+    reduceTimeTravel(createTimeTravelState(), { type: 'HYDRATE', snapshot, events });
+
+  it('stepping back one tick from live pins to the previous tick', () => {
+    const state = reduceTimeTravel(war(), { type: 'STEP_TICK', delta: -1 });
+    expect(scrubTick(state)).toBe(2);
+    expect(isLive(state)).toBe(false);
+  });
+
+  it('stepping forward one tick advances to the next tick', () => {
+    let state = reduceTimeTravel(war(), { type: 'SCRUB_TO_TICK', tick: 1 });
+    state = reduceTimeTravel(state, { type: 'STEP_TICK', delta: 1 });
+    expect(scrubTick(state)).toBe(2);
+  });
+
+  it('stepping back never goes before the first tick', () => {
+    let state = reduceTimeTravel(war(), { type: 'SCRUB_TO_TICK', tick: 0 });
+    state = reduceTimeTravel(state, { type: 'STEP_TICK', delta: -1 });
+    expect(scrubTick(state)).toBe(0);
+  });
+
+  it('stepping forward past the last tick clamps, pinned at the last tick', () => {
+    const state = reduceTimeTravel(war(), { type: 'STEP_TICK', delta: 1 });
+    expect(scrubTick(state)).toBe(3);
+    expect(isLive(state)).toBe(false);
+  });
+});
+
+describe('timeTravelStore — STEP_EVENT within-tick play animation (slice 4)', () => {
+  // Tick 1 has two events; playing should reveal them one at a time.
+  const events = [
+    { tick: 1, event_type: 'unit_moved', detail: { unit_id: 'u1', from: 'home', to: 'east' } },
+    { tick: 1, event_type: 'sector_captured', detail: { sector_id: 'east', from: 'red', to: 'blue' } },
+  ];
+  const war = () =>
+    reduceTimeTravel(createTimeTravelState(), { type: 'HYDRATE', snapshot, events });
+
+  it('from a pinned start, STEP_EVENT reveals one more event', () => {
+    let state = reduceTimeTravel(war(), { type: 'SCRUB_TO', index: 0 });
+    state = reduceTimeTravel(state, { type: 'STEP_EVENT', delta: 1 });
+
+    const world = deriveWorld(state);
+    expect(world.units.find((u) => u.unit_id === 'u1').current_sector_id).toBe('east');
+    // The second event (capture) has not been revealed yet.
+    expect(world.sectors.find((s) => s.sector_id === 'east').controlling_faction_id).toBe('red');
+  });
+
+  it('stepping an event past the last event returns to the live edge (auto-follow)', () => {
+    let state = reduceTimeTravel(war(), { type: 'SCRUB_TO', index: 1 });
+    state = reduceTimeTravel(state, { type: 'STEP_EVENT', delta: 1 });
+    expect(isLive(state)).toBe(true);
+  });
+
+  it('stepping an event back from live edge pins just before the last event', () => {
+    const state = reduceTimeTravel(war(), { type: 'STEP_EVENT', delta: -1 });
+    expect(isLive(state)).toBe(false);
+    expect(state.scrub).toBe(1);
   });
 });
