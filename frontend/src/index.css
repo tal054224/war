@@ -1804,6 +1804,30 @@ body {
   overflow-y: auto;
 }
 
+.ai-tool-calls {
+  margin: 0;
+  padding: 4px 0 0 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-tool-call {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.ai-tool-call-name {
+  color: var(--accent-gold);
+  font-weight: 700;
+}
+
+.ai-tool-call-args {
+  margin-left: 6px;
+  color: var(--text-muted, var(--text-secondary));
+  word-break: break-word;
+}
+
 /* God-mode DB transparency panels (#7) — read-only orders/intel/combat/raw */
 .god-panels {
   margin: 12px 12px 0;

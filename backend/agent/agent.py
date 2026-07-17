@@ -77,6 +77,31 @@ def build_retry_config() -> types.GenerateContentConfig:
     return types.GenerateContentConfig(temperature=0)
 
 
+def select_tool_calls(events) -> list[dict]:
+    """
+    Extract the function calls the agent decided to invoke across a turn.
+
+    Gemini emits tool invocations as `function_call` parts in the event stream
+    (often alongside narration text). We surface the ordered list of
+    {name, args} so god-mode can show exactly which functions an agent chose to
+    call for a tick — the audit trail of its decisions, not just its prose.
+    """
+    calls: list[dict] = []
+    for event in events:
+        if not (event.content and event.content.parts):
+            continue
+        for part in event.content.parts:
+            fc = getattr(part, "function_call", None)
+            if fc is None:
+                continue
+            name = getattr(fc, "name", None)
+            if not name:
+                continue
+            args = getattr(fc, "args", None)
+            calls.append({"name": name, "args": dict(args) if args else {}})
+    return calls
+
+
 def select_agent_response(events) -> str:
     """
     Pick the agent's response text from an ADK event stream.
@@ -143,6 +168,9 @@ class WarAgent:
         # from the most recent run(), persisted per tick for god-mode auditing (#6).
         self.last_prompt: str | None = None
         self.last_response: str | None = None
+        # The ordered list of {name, args} tool calls the agent invoked on the
+        # most recent run(), persisted per tick for god-mode auditing.
+        self.last_tool_calls: list[dict] = []
 
         # Memory service (shared between the agent and orchestrator)
         self.memory = WarAgentMemory(
@@ -276,6 +304,9 @@ class WarAgent:
                 )
             ]
             final_response = select_agent_response(events)
+            # Record which functions the agent chose to invoke this turn, so
+            # god-mode can show the decision trail (issue #6).
+            self.last_tool_calls = select_tool_calls(events)
 
             # Record token usage for cost estimation. Every attempt is a real
             # billed API call, so we account for retries too.

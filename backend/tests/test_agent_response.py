@@ -11,6 +11,7 @@ from agent.agent import (
     select_agent_response,
     has_malformed_function_call,
     build_retry_config,
+    select_tool_calls,
 )
 
 
@@ -95,4 +96,39 @@ def test_retry_config_uses_deterministic_decoding_without_forcing_tool_calls():
 
     assert config.temperature == 0
     assert config.tool_config is None
+
+
+class FakeFunctionCall:
+    """Mimics google.genai types.FunctionCall (has `.name` and `.args`)."""
+
+    def __init__(self, name, args=None):
+        self.name = name
+        self.args = args
+
+
+def test_select_tool_calls_collects_invoked_function_names_in_order():
+    # A PM turn: narrates + calls two tools, then a follow-up call.
+    turn1 = FakeEvent(
+        parts=[
+            FakePart(text="I'll get the map and brief the general."),
+            FakePart(function_call=FakeFunctionCall("get_strategic_map")),
+        ],
+        is_final=False,
+    )
+    turn2 = FakeEvent(
+        parts=[FakePart(function_call=FakeFunctionCall(
+            "issue_directive", {"target_general_id": "blue_general", "content": "Hold."}))],
+        is_final=False,
+    )
+    turn3 = FakeEvent(parts=[FakePart(text="Done.")], is_final=True)
+
+    calls = select_tool_calls([turn1, turn2, turn3])
+
+    assert [c["name"] for c in calls] == ["get_strategic_map", "issue_directive"]
+    assert calls[1]["args"] == {"target_general_id": "blue_general", "content": "Hold."}
+
+
+def test_select_tool_calls_empty_when_no_function_calls():
+    only_text = FakeEvent(parts=[FakePart(text="just talking")], is_final=True)
+    assert select_tool_calls([only_text]) == []
 

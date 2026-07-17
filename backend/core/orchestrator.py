@@ -415,7 +415,8 @@ class Orchestrator:
             # (issue #6). The agent records the literal prompt it built in
             # last_prompt; store the full, untruncated text in the DB.
             await self._persist_reasoning(
-                tick, agent.agent_id, agent.last_prompt or briefing, response
+                tick, agent.agent_id, agent.last_prompt or briefing, response,
+                getattr(agent, "last_tool_calls", None) or [],
             )
             await self._log_tick(tick, "plan", agent.agent_id, "agent_response", {
                 "role": agent.role,
@@ -932,23 +933,26 @@ class Orchestrator:
     # ------------------------------------------------------------------
 
     async def _persist_reasoning(
-        self, tick: int, agent_id: str, prompt: str, response: str
+        self, tick: int, agent_id: str, prompt: str, response: str,
+        tool_calls: list[dict] | None = None,
     ) -> None:
         """
-        Persist the exact prompt sent to an agent and the raw LLM response for a
-        tick (issue #6), moved out of debug.log into the DB so god-mode can audit
-        the literal reasoning behind every decision. Re-running a tick overwrites
-        that tick's reasoning (idempotent per agent+tick).
+        Persist the exact prompt sent to an agent, the raw LLM response, and the
+        list of tool calls it invoked for a tick (issue #6), moved out of
+        debug.log into the DB so god-mode can audit the literal reasoning behind
+        every decision. Re-running a tick overwrites that tick's reasoning
+        (idempotent per agent+tick).
         """
         try:
             async with self._session_factory() as session:
                 await session.execute(
                     sql_text("""
-                        INSERT INTO agent_reasoning (agent_id, tick, prompt, response, created_at)
-                        VALUES (:agent_id, :tick, :prompt, :response, :now)
+                        INSERT INTO agent_reasoning (agent_id, tick, prompt, response, tool_calls, created_at)
+                        VALUES (:agent_id, :tick, :prompt, :response, :tool_calls, :now)
                         ON CONFLICT (agent_id, tick) DO UPDATE
                             SET prompt = EXCLUDED.prompt,
                                 response = EXCLUDED.response,
+                                tool_calls = EXCLUDED.tool_calls,
                                 created_at = EXCLUDED.created_at
                     """),
                     {
@@ -956,6 +960,7 @@ class Orchestrator:
                         "tick": tick,
                         "prompt": prompt or "",
                         "response": response or "",
+                        "tool_calls": json.dumps(tool_calls or []),
                         "now": datetime.now(timezone.utc).replace(tzinfo=None),
                     },
                 )
@@ -966,18 +971,29 @@ class Orchestrator:
             )
 
     async def get_reasoning(self, agent_id: str, tick: int) -> dict | None:
-        """Return the persisted {prompt, response} for an agent+tick, or None."""
+        """Return the persisted {prompt, response, tool_calls} for an agent+tick, or None."""
         async with self._session_factory() as session:
             result = await session.execute(
                 sql_text("""
-                    SELECT prompt, response
+                    SELECT prompt, response, tool_calls
                     FROM agent_reasoning
                     WHERE agent_id = :agent_id AND tick = :tick
                 """),
                 {"agent_id": agent_id, "tick": tick},
             )
             row = result.mappings().first()
-        return dict(row) if row else None
+        if not row:
+            return None
+        data = dict(row)
+        raw = data.get("tool_calls")
+        if isinstance(raw, str):
+            try:
+                data["tool_calls"] = json.loads(raw) if raw else []
+            except (ValueError, TypeError):
+                data["tool_calls"] = []
+        elif raw is None:
+            data["tool_calls"] = []
+        return data
 
     # ------------------------------------------------------------------
     # World snapshots (per-tick history)

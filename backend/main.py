@@ -60,6 +60,17 @@ def init_db():
     from core.db import engine
     db = SessionLocal()
     try:
+        # Lightweight, idempotent migrations for already-provisioned DBs (the
+        # schema.sql path only runs on a fresh DB). Adds the tool_calls audit
+        # column to agent_reasoning if an older schema predates it.
+        try:
+            db.execute(text(
+                "ALTER TABLE agent_reasoning ADD COLUMN IF NOT EXISTS tool_calls TEXT"
+            ))
+            db.commit()
+        except Exception:
+            db.rollback()
+
         # Check if factions table exists and has rows
         try:
             result = db.execute(text("SELECT COUNT(*) FROM factions"))
@@ -492,6 +503,7 @@ async def get_agent_reasoning(agent_id: str, tick: int):
         "tick": tick,
         "prompt": row["prompt"],
         "response": row["response"],
+        "tool_calls": row.get("tool_calls", []),
     }
 
 

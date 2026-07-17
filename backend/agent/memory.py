@@ -283,7 +283,7 @@ class WarAgentMemory(BaseMemoryService):
                 """),
                 {"emb": str(vector), "agent_id": self._agent_id},
             )
-            last = result.first()
+            last = result.mappings().first()
 
         if last is not None and last["similarity"] >= PLAN_DEDUP_MIN_SIMILARITY:
             logger.info(

@@ -146,3 +146,63 @@ async def test_strategic_snapshot_territory_percentage():
 
     assert "33.3" in result        # blue owns 7/21 = 33.3%
     assert "38.1" in result        # red owns 8/21 = 38.1%
+
+
+# ---------------------------------------------------------------------------
+# Role-scoped snapshot: PM sees raw stats only; General sees battalion rollup
+# ---------------------------------------------------------------------------
+
+def _snapshot_factory_with_battalions():
+    """Factory whose data includes two battalion commanders and their units."""
+
+    class Session:
+        async def execute(self, stmt, params=None):
+            from tests.conftest import FakeResult
+            sql = str(stmt).upper()
+            if "COUNT(*) FROM SECTORS" in sql and "CONTROLLING_FACTION_ID" not in sql:
+                return FakeResult([{"count": 20}])
+            if "COUNT(*)" in sql and "CONTROLLING_FACTION_ID = :F" in sql:
+                return FakeResult([{"count": 10}])
+            if "NATIONAL_MORALE" in sql:
+                return FakeResult([{"national_morale": 80, "resource_points": 500}])
+            if "COMBAT_EFFECTIVENESS" in sql and "FROM UNITS" in sql:
+                return FakeResult([
+                    {"commander_agent_id": "blue_batt_north",
+                     "combat_effectiveness": 90, "current_sector_id": "s1"},
+                ])
+            if "ROLE = 'BATTALION_CMDR'" in sql:
+                return FakeResult([
+                    {"agent_id": "blue_batt_north", "name": "North Battalion"},
+                ])
+            return FakeResult([])
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+    @asynccontextmanager
+    async def factory():
+        yield Session()
+
+    return factory
+
+
+@pytest.mark.asyncio
+async def test_general_snapshot_includes_battalion_rollup():
+    factory = _snapshot_factory_with_battalions()
+    result = await _get_strategic_snapshot(factory, "blue_team")
+    assert "PER-FRONT ROLLUP" in result
+    assert "blue_batt_north" in result
+
+
+@pytest.mark.asyncio
+async def test_pm_snapshot_omits_battalion_rollup():
+    """PM sees raw theater stats but NOT battalion commanders — otherwise the PM
+    tries to command battalion commanders directly instead of via the general."""
+    factory = _snapshot_factory_with_battalions()
+    result = await _get_strategic_snapshot(factory, "blue_team", include_battalions=False)
+    assert "territory_control_pct" in result
+    assert "PER-FRONT ROLLUP" not in result
+    assert "blue_batt_north" not in result

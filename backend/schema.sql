@@ -170,15 +170,17 @@ CREATE TABLE tick_snapshots (
 );
 
 -- Table: agent_reasoning
--- Per-agent per-tick record of the exact prompt sent to the LLM and its raw
--- response (issue #6). Moved out of debug.log into the DB so god-mode can audit
--- the literal reasoning behind every decision. One row per agent per tick;
--- re-running a tick overwrites it.
+-- Per-agent per-tick record of the exact prompt sent to the LLM, its raw
+-- response, and the tool calls it invoked (issue #6). Moved out of debug.log
+-- into the DB so god-mode can audit the literal reasoning behind every
+-- decision. One row per agent per tick; re-running a tick overwrites it.
+-- tool_calls is a JSON array of {name, args}.
 CREATE TABLE agent_reasoning (
     agent_id VARCHAR(50) NOT NULL REFERENCES agents(agent_id),
     tick INTEGER NOT NULL,
     prompt TEXT NOT NULL,
     response TEXT NOT NULL,
+    tool_calls TEXT,
     created_at TIMESTAMP DEFAULT NOW(),
     PRIMARY KEY (agent_id, tick)
 );

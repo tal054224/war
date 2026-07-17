@@ -74,9 +74,11 @@ def create_pm_tools(
             return f"ERROR: {e}"
 
     async def get_strategic_map() -> str:
-        """Get the faction-wide strategic picture: territory control %, morale/resources, and per-front rollup."""
+        """Get the faction-wide strategic picture: territory control %, morale/resources, and overall readiness."""
         try:
-            return await _get_strategic_snapshot(session_factory, faction_id)
+            return await _get_strategic_snapshot(
+                session_factory, faction_id, include_battalions=False
+            )
         except Exception as e:
             logger.exception("Error in get_strategic_map: %s", e)
             return f"ERROR: {e}"

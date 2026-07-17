@@ -16,7 +16,7 @@
  * @param {number} [input.agentClearance] the selected agent's clearance level
  * @param {Array}  [input.memories]       agent memory rows (tick_created, type, ...)
  * @param {Array}  [input.intel]          intel report rows (tick_published, classification_level, ...)
- * @param {object} [input.reasoning]      { prompt, response } for the scrub tick
+ * @param {object} [input.reasoning]      { prompt, response, tool_calls } for the scrub tick
  * @param {boolean} [input.godMode]       whether god-mode transparency is on
  */
 export function deriveAgentInspector({
@@ -41,5 +41,6 @@ export function deriveAgentInspector({
     reflections,
     intel: visibleIntel,
     reasoning: godMode ? reasoning : null,
+    toolCalls: godMode ? (reasoning?.tool_calls ?? []) : [],
   };
 }

@@ -105,10 +105,17 @@ async def _get_superior_agent_id(session_factory, agent_id) -> str | None:
         return result.scalar_one_or_none()
 
 
-async def _get_strategic_snapshot(session_factory, faction_id) -> str:
+async def _get_strategic_snapshot(session_factory, faction_id, include_battalions: bool = True) -> str:
     """
     Theater-level (general/PM) aggregate facts: territory control %, faction totals,
-    and a per-front rollup keyed by battalion commander. No unit-level detail.
+    and (for the General) a per-front rollup keyed by battalion commander.
+
+    ``include_battalions`` controls the per-front rollup:
+      - General (True, default): includes the per-front rollup naming each
+        battalion commander, so the General can task them via assign_objective.
+      - PM (False): raw theater stats only, NO battalion commanders. The PM
+        commands the General, not the battalions; exposing battalion_cmdr ids to
+        the PM led it to try to command battalion commanders directly.
     """
     enemy_faction = "red_team" if faction_id == "blue_team" else "blue_team"
 
@@ -168,7 +175,7 @@ async def _get_strategic_snapshot(session_factory, faction_id) -> str:
             )
             .mappings()
             .all()
-        )
+        ) if include_battalions else []
 
     total_units = len(all_units)
     overall_readiness_pct = (

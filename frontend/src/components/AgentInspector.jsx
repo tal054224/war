@@ -186,6 +186,27 @@ function AgentInspector({
           {godMode && (
             <section className="agent-inspector-section ai-reasoning">
               <h4>🔬 Prompt &amp; Raw Response</h4>
+              <div className="ai-reasoning-block">
+                <div className="ai-reasoning-label">FUNCTIONS INVOKED</div>
+                {view.toolCalls.length === 0 ? (
+                  <div className="agent-inspector-empty">No functions invoked this day.</div>
+                ) : (
+                  <ol className="ai-tool-calls">
+                    {view.toolCalls.map((c, i) => (
+                      <li key={`${c.name}-${i}`} className="ai-tool-call">
+                        <code className="ai-tool-call-name">{c.name}()</code>
+                        {c.args && Object.keys(c.args).length > 0 && (
+                          <span className="ai-tool-call-args">
+                            {Object.entries(c.args)
+                              .map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
+                              .join(' · ')}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
               {view.reasoning ? (
                 <>
                   <div className="ai-reasoning-block">

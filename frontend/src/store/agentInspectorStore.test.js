@@ -69,3 +69,32 @@ describe('deriveAgentInspector — prompt/response only in god-mode', () => {
     expect(view.reasoning).toBeNull();
   });
 });
+
+describe('deriveAgentInspector — invoked tool calls only in god-mode', () => {
+  const reasoning = {
+    prompt: 'p',
+    response: 'r',
+    tool_calls: [
+      { name: 'get_strategic_map', args: {} },
+      { name: 'issue_directive', args: { target_general_id: 'blue_general' } },
+    ],
+  };
+
+  it('exposes the invoked tool calls in god-mode', () => {
+    const view = deriveAgentInspector({ scrubTick: 3, reasoning, godMode: true });
+    expect(view.toolCalls.map((c) => c.name)).toEqual([
+      'get_strategic_map',
+      'issue_directive',
+    ]);
+  });
+
+  it('hides tool calls in spectator view', () => {
+    const view = deriveAgentInspector({ scrubTick: 3, reasoning, godMode: false });
+    expect(view.toolCalls).toEqual([]);
+  });
+
+  it('defaults to an empty list when no reasoning is present', () => {
+    const view = deriveAgentInspector({ scrubTick: 3, godMode: true });
+    expect(view.toolCalls).toEqual([]);
+  });
+});

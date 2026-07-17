@@ -61,6 +61,7 @@ class _StubAgent:
         self.memory = _StubMemory()
         self.last_prompt = None
         self.last_response = None
+        self.last_tool_calls = [{"name": "get_strategic_map", "args": {}}]
         self._response = response
 
     async def run(self, briefing):
@@ -93,6 +94,31 @@ async def test_running_an_agent_persists_its_prompt_and_response_for_the_tick():
     assert "It is tick 7 of the war." in row["prompt"]
 
 
+async def test_running_an_agent_persists_the_tool_calls_it_invoked():
+    writes, factory = _recording_factory()
+    orch = Orchestrator(factory)
+    agent = _StubAgent("blue_pm", "INTENT: hold the eastern line")
+
+    await orch._run_agent_safe(agent, "It is tick 7 of the war.", tick=7)
+
+    row = _reasoning_writes(writes)[0]
+    assert "get_strategic_map" in row["tool_calls"]
+
+
+async def test_get_reasoning_returns_the_persisted_tool_calls():
+    factory = make_session_factory({
+        "FROM agent_reasoning": [
+            {"prompt": "p", "response": "r",
+             "tool_calls": '[{"name": "issue_directive", "args": {}}]'}
+        ]
+    })
+    orch = Orchestrator(factory)
+
+    result = await orch.get_reasoning("blue_pm", 3)
+
+    assert result["tool_calls"] == [{"name": "issue_directive", "args": {}}]
+
+
 async def test_get_reasoning_returns_the_persisted_prompt_and_response():
     factory = make_session_factory({
         "FROM agent_reasoning": [
@@ -103,7 +129,7 @@ async def test_get_reasoning_returns_the_persisted_prompt_and_response():
 
     result = await orch.get_reasoning("blue_pm", 3)
 
-    assert result == {"prompt": "the exact prompt", "response": "the raw response"}
+    assert result == {"prompt": "the exact prompt", "response": "the raw response", "tool_calls": []}
 
 
 async def test_get_reasoning_returns_none_when_absent():
