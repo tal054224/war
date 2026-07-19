@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from agent.agent import WarAgent
 from agent.memory import resolve_memory_budget
 from agent.tools.battalion import _get_local_map
-from agent.tools.shared import _get_strategic_snapshot
+from agent.tools.shared import _get_general_snapshot, _get_pm_snapshot
 from core.constants import TERRAIN_DEFENSE_BONUS, UNIT_TYPE_MATCHUP
 
 logger = logging.getLogger(__name__)
@@ -291,8 +291,13 @@ class Orchestrator:
             )
             lines.append(local_map)
         else:
-            # general or pm: strategic, faction-wide aggregate view
-            strategic = await _get_strategic_snapshot(self._session_factory, agent.faction_id)
+            # general or pm: strategic, faction-wide aggregate view. The PM's
+            # snapshot deliberately omits the per-front battalion rollup (it
+            # commands the General, not the battalions).
+            if agent.role == "pm":
+                strategic = await _get_pm_snapshot(self._session_factory, agent.faction_id)
+            else:
+                strategic = await _get_general_snapshot(self._session_factory, agent.faction_id)
             lines.append(strategic)
 
         if relevant_combats:

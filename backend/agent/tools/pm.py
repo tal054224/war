@@ -5,14 +5,14 @@ PM Tools:
   - issue_directive: Send strategic orders to the theater general
   - read_intel_reports: Read available intelligence reports
   - request_situation_report: Request a sitrep from a general
-  - get_strategic_map: Faction-wide aggregate view (territory %, per-front rollup)
+  - get_strategic_map: Faction-wide raw stats (territory %, morale, resources, readiness)
 """
 
 import logging
 
 from agent.tools.shared import (
     _fetch_intel_reports,
-    _get_strategic_snapshot,
+    _get_pm_snapshot,
     _send_intel_report,
 )
 
@@ -76,9 +76,7 @@ def create_pm_tools(
     async def get_strategic_map() -> str:
         """Get the faction-wide strategic picture: territory control %, morale/resources, and overall readiness."""
         try:
-            return await _get_strategic_snapshot(
-                session_factory, faction_id, include_battalions=False
-            )
+            return await _get_pm_snapshot(session_factory, faction_id)
         except Exception as e:
             logger.exception("Error in get_strategic_map: %s", e)
             return f"ERROR: {e}"

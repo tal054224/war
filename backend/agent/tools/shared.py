@@ -105,17 +105,38 @@ async def _get_superior_agent_id(session_factory, agent_id) -> str | None:
         return result.scalar_one_or_none()
 
 
-async def _get_strategic_snapshot(session_factory, faction_id, include_battalions: bool = True) -> str:
+async def _get_pm_snapshot(session_factory, faction_id) -> str:
     """
-    Theater-level (general/PM) aggregate facts: territory control %, faction totals,
-    and (for the General) a per-front rollup keyed by battalion commander.
+    PM's theater view: raw, faction-wide stats only (territory %, morale,
+    resources, total active units, overall readiness). Deliberately does NOT
+    name battalion commanders — the PM commands the General, not the battalions,
+    and exposing battalion_cmdr ids led the PM to try to command them directly.
 
-    ``include_battalions`` controls the per-front rollup:
-      - General (True, default): includes the per-front rollup naming each
-        battalion commander, so the General can task them via assign_objective.
-      - PM (False): raw theater stats only, NO battalion commanders. The PM
-        commands the General, not the battalions; exposing battalion_cmdr ids to
-        the PM led it to try to command battalion commanders directly.
+    Kept as a separate function from the General's snapshot: today they share the
+    aggregate stats, but the two roles' strategic pictures are expected to
+    diverge (the PM will get national/political/economic framing, the General
+    operational detail), so they own distinct seams.
+    """
+    return await _build_strategic_snapshot(session_factory, faction_id, include_battalions=False)
+
+
+async def _get_general_snapshot(session_factory, faction_id) -> str:
+    """
+    General's theater view: the faction-wide aggregate stats PLUS a per-front
+    rollup naming each battalion commander (sectors held, contested borders,
+    readiness, enemy pressure) so the General can task them via assign_objective.
+
+    Separate from the PM's snapshot (see _get_pm_snapshot) so the two can diverge.
+    """
+    return await _build_strategic_snapshot(session_factory, faction_id, include_battalions=True)
+
+
+async def _build_strategic_snapshot(session_factory, faction_id, include_battalions: bool = True) -> str:
+    """
+    Shared builder for the theater-level snapshot. Prefer the role-specific
+    wrappers (_get_pm_snapshot / _get_general_snapshot) at call sites — this
+    exists only to avoid duplicating the aggregate-stats + per-front SQL while
+    the two roles' views still overlap.
     """
     enemy_faction = "red_team" if faction_id == "blue_team" else "blue_team"
 

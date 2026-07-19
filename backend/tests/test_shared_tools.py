@@ -12,7 +12,8 @@ import pytest
 
 from agent.tools.shared import (
     _fetch_intel_reports,
-    _get_strategic_snapshot,
+    _get_general_snapshot,
+    _get_pm_snapshot,
     _send_intel_report,
 )
 from tests.conftest import FakeSession, make_session_factory
@@ -142,7 +143,7 @@ async def test_strategic_snapshot_territory_percentage():
     async def factory():
         yield CountingSession()
 
-    result = await _get_strategic_snapshot(factory, "blue_team")
+    result = await _get_general_snapshot(factory, "blue_team")
 
     assert "33.3" in result        # blue owns 7/21 = 33.3%
     assert "38.1" in result        # red owns 8/21 = 38.1%
@@ -192,7 +193,7 @@ def _snapshot_factory_with_battalions():
 @pytest.mark.asyncio
 async def test_general_snapshot_includes_battalion_rollup():
     factory = _snapshot_factory_with_battalions()
-    result = await _get_strategic_snapshot(factory, "blue_team")
+    result = await _get_general_snapshot(factory, "blue_team")
     assert "PER-FRONT ROLLUP" in result
     assert "blue_batt_north" in result
 
@@ -202,7 +203,7 @@ async def test_pm_snapshot_omits_battalion_rollup():
     """PM sees raw theater stats but NOT battalion commanders — otherwise the PM
     tries to command battalion commanders directly instead of via the general."""
     factory = _snapshot_factory_with_battalions()
-    result = await _get_strategic_snapshot(factory, "blue_team", include_battalions=False)
+    result = await _get_pm_snapshot(factory, "blue_team")
     assert "territory_control_pct" in result
     assert "PER-FRONT ROLLUP" not in result
     assert "blue_batt_north" not in result

@@ -15,7 +15,7 @@ from sqlalchemy import text as sql_text
 
 from agent.tools.shared import (
     _fetch_intel_reports,
-    _get_strategic_snapshot,
+    _get_general_snapshot,
     _get_superior_agent_id,
     _send_intel_report,
 )
@@ -36,7 +36,7 @@ def create_general_tools(
     async def get_strategic_map() -> str:
         """Get the faction-wide strategic picture: territory control %, morale/resources, and per-front rollup."""
         try:
-            return await _get_strategic_snapshot(session_factory, faction_id)
+            return await _get_general_snapshot(session_factory, faction_id)
         except Exception as e:
             logger.exception("Error in get_strategic_map: %s", e)
             return f"ERROR: {e}"
