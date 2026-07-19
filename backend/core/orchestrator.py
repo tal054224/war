@@ -295,7 +295,9 @@ class Orchestrator:
             # snapshot deliberately omits the per-front battalion rollup (it
             # commands the General, not the battalions).
             if agent.role == "pm":
-                strategic = await _get_pm_snapshot(self._session_factory, agent.faction_id)
+                strategic = await _get_pm_snapshot(
+                    self._session_factory, agent.faction_id, agent_id=agent.agent_id
+                )
             else:
                 strategic = await _get_general_snapshot(self._session_factory, agent.faction_id)
             lines.append(strategic)

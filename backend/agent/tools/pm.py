@@ -13,6 +13,7 @@ import logging
 from agent.tools.shared import (
     _fetch_intel_reports,
     _get_pm_snapshot,
+    _get_subordinates,
     _send_intel_report,
 )
 
@@ -24,9 +25,28 @@ def create_pm_tools(
 ):
     """Create PM-specific tools bound to an agent's identity."""
 
+    async def _resolve_general(target_id: str) -> tuple[bool, str]:
+        """Validate that target_id is one of this PM's subordinate generals.
+
+        Returns (ok, message). On failure the message lists the valid general
+        ids so the model can correct itself. A PM may command several generals,
+        so we check membership against the live roster rather than assuming one.
+        """
+        generals = await _get_subordinates(session_factory, agent_id, role="general")
+        valid = {g["agent_id"] for g in generals}
+        if target_id in valid:
+            return True, ""
+        return False, (
+            f"ERROR: '{target_id}' is not one of your generals. "
+            f"Your generals: {sorted(valid) or '(none)'}."
+        )
+
     async def issue_directive(target_general_id: str, content: str) -> str:
-        """Issue a strategic directive to the theater general."""
+        """Issue a strategic directive to one of your theater generals."""
         try:
+            ok, msg = await _resolve_general(target_general_id)
+            if not ok:
+                return msg
             await _send_intel_report(
                 session_factory,
                 current_tick_fn(),
@@ -57,8 +77,11 @@ def create_pm_tools(
             return f"ERROR: {e}"
 
     async def request_situation_report(general_id: str) -> str:
-        """Request a situation report from the theater general."""
+        """Request a situation report from one of your theater generals."""
         try:
+            ok, msg = await _resolve_general(general_id)
+            if not ok:
+                return msg
             await _send_intel_report(
                 session_factory,
                 current_tick_fn(),
@@ -74,9 +97,9 @@ def create_pm_tools(
             return f"ERROR: {e}"
 
     async def get_strategic_map() -> str:
-        """Get the faction-wide strategic picture: territory control %, morale/resources, and overall readiness."""
+        """Get the faction-wide strategic picture: territory control %, morale/resources, overall readiness, and your general roster."""
         try:
-            return await _get_pm_snapshot(session_factory, faction_id)
+            return await _get_pm_snapshot(session_factory, faction_id, agent_id=agent_id)
         except Exception as e:
             logger.exception("Error in get_strategic_map: %s", e)
             return f"ERROR: {e}"

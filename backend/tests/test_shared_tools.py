@@ -207,3 +207,40 @@ async def test_pm_snapshot_omits_battalion_rollup():
     assert "territory_control_pct" in result
     assert "PER-FRONT ROLLUP" not in result
     assert "blue_batt_north" not in result
+
+
+@pytest.mark.asyncio
+async def test_pm_snapshot_lists_subordinate_generals_by_id():
+    """The PM must know which generals it can issue directives to — surfaced as a
+    roster of ids (scales to several generals), not the battalion detail."""
+
+    class Session:
+        async def execute(self, stmt, params=None):
+            from tests.conftest import FakeResult
+            sql = str(stmt).upper()
+            if "COUNT(*) FROM SECTORS" in sql and "CONTROLLING_FACTION_ID" not in sql:
+                return FakeResult([{"count": 20}])
+            if "COUNT(*)" in sql and "CONTROLLING_FACTION_ID = :F" in sql:
+                return FakeResult([{"count": 10}])
+            if "NATIONAL_MORALE" in sql:
+                return FakeResult([{"national_morale": 80, "resource_points": 500}])
+            if "SUPERIOR_AGENT_ID = :SID" in sql:
+                return FakeResult([
+                    {"agent_id": "blue_general", "name": "General Eisenhower", "role": "general"},
+                    {"agent_id": "blue_general_2", "name": "General Bradley", "role": "general"},
+                ])
+            return FakeResult([])
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+    @asynccontextmanager
+    async def factory():
+        yield Session()
+
+    result = await _get_pm_snapshot(factory, "blue_team", agent_id="blue_pm")
+    assert "general_id=blue_general" in result
+    assert "general_id=blue_general_2" in result

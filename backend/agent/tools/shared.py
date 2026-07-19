@@ -105,19 +105,54 @@ async def _get_superior_agent_id(session_factory, agent_id) -> str | None:
         return result.scalar_one_or_none()
 
 
-async def _get_pm_snapshot(session_factory, faction_id) -> str:
+async def _get_subordinates(session_factory, superior_agent_id, role: str | None = None):
+    """
+    Resolve the agents directly commanded by ``superior_agent_id`` (downward
+    chain-of-command lookup — the mirror of _get_superior_agent_id).
+
+    Optional ``role`` filters to a tier (e.g. 'general' for a PM, 'battalion_cmdr'
+    for a General). Returns a list of {agent_id, name, role} mappings ordered by
+    id; callers must NOT assume a single subordinate — a PM may command several
+    generals and a General several battalion commanders.
+    """
+    query = "SELECT agent_id, name, role FROM agents WHERE superior_agent_id = :sid"
+    params: dict = {"sid": superior_agent_id}
+    if role is not None:
+        query += " AND role = :role"
+        params["role"] = role
+    query += " ORDER BY agent_id"
+    async with session_factory() as session:
+        result = await session.execute(sql_text(query), params)
+        return result.mappings().all()
+
+
+async def _get_pm_snapshot(session_factory, faction_id, agent_id: str | None = None) -> str:
     """
     PM's theater view: raw, faction-wide stats only (territory %, morale,
     resources, total active units, overall readiness). Deliberately does NOT
-    name battalion commanders — the PM commands the General, not the battalions,
-    and exposing battalion_cmdr ids led the PM to try to command them directly.
+    name battalion commanders — the PM commands its General(s), not the
+    battalions, and exposing battalion_cmdr ids led the PM to try to command
+    them directly.
+
+    When ``agent_id`` is given, appends a COMMAND ROSTER naming the PM's own
+    subordinate generals by id so it knows exactly who to issue directives to
+    (scales to several generals).
 
     Kept as a separate function from the General's snapshot: today they share the
     aggregate stats, but the two roles' strategic pictures are expected to
     diverge (the PM will get national/political/economic framing, the General
     operational detail), so they own distinct seams.
     """
-    return await _build_strategic_snapshot(session_factory, faction_id, include_battalions=False)
+    base = await _build_strategic_snapshot(session_factory, faction_id, include_battalions=False)
+    if agent_id is None:
+        return base
+    generals = await _get_subordinates(session_factory, agent_id, role="general")
+    if not generals:
+        return base
+    lines = [base, "", "YOUR GENERALS (issue directives to these ids):"]
+    for g in generals:
+        lines.append(f"  • general_id={g['agent_id']} name={g['name']}")
+    return "\n".join(lines)
 
 
 async def _get_general_snapshot(session_factory, faction_id) -> str:
