@@ -687,12 +687,17 @@ class Orchestrator:
             )
             u["new_effectiveness"] = new_eff
 
-        # Update morale (losing side loses more morale)
+        # Update morale (losing side loses more morale).
+        # NOTE: the CASE branches must be explicitly cast to INTEGER. Under asyncpg,
+        # bind parameters inside a CASE THEN/ELSE have no inferable type and default
+        # to `text`, making `national_morale - CASE ...` fail with
+        # "operator does not exist: integer - text" — which aborts the whole combat
+        # resolution. See regression test_combat_morale_update_types.
         await session.execute(
             sql_text("""
                 UPDATE factions
                 SET national_morale = GREATEST(0, national_morale - CASE 
-                    WHEN faction_id = :fa THEN :la ELSE :lb END)
+                    WHEN faction_id = :fa THEN CAST(:la AS INTEGER) ELSE CAST(:lb AS INTEGER) END)
                 WHERE faction_id IN (:fa, :fb)
             """),
             {"fa": faction_a, "la": int(damage_to_a / 5), "fb": faction_b, "lb": int(damage_to_b / 5)},

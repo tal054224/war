@@ -181,7 +181,7 @@ class WarAgent:
         )
 
         # Load system prompt
-        self._system_prompt = self._load_prompt(role)
+        self._system_prompt = self._load_prompt(role, agent_id)
 
         # Create role-specific tools
         if role == "pm":
@@ -342,17 +342,42 @@ class WarAgent:
         )
         return final_response
 
-    def _load_prompt(self, role: str) -> str:
-        """Load the system prompt from the skills directory."""
+    def _load_prompt(self, role: str, agent_id: str | None = None) -> str:
+        """Load the system prompt from the skills directory.
+
+        The base prompt is the role file (`{role}.md`). If a per-agent persona
+        file exists (`skills/personas/{agent_id}.md`), it is appended so that
+        two agents sharing a role can still hold distinct beliefs and values.
+        """
         current_dir = os.path.dirname(os.path.abspath(__file__))
         prompt_file_path = os.path.join(current_dir, "skills", f"{role}.md")
+        base: str | None = None
         try:
             with open(prompt_file_path, "r", encoding="utf-8") as f:
                 content = f.read().strip()
                 if content:
-                    return content
+                    base = content
         except FileNotFoundError:
             pass
-        # Return a sensible default if no prompt file exists
-        logger.warning("No prompt file found for role '%s', using default.", role)
-        return f"You are a wartime {role}. Make decisions based on your available intelligence and tools."
+        if base is None:
+            # Return a sensible default if no prompt file exists
+            logger.warning("No prompt file found for role '%s', using default.", role)
+            base = f"You are a wartime {role}. Make decisions based on your available intelligence and tools."
+
+        # Layer an optional per-agent persona (beliefs, core values) on top.
+        persona = self._load_persona(current_dir, agent_id)
+        if persona:
+            return f"{base}\n\n{persona}"
+        return base
+
+    def _load_persona(self, current_dir: str, agent_id: str | None) -> str | None:
+        """Load an optional per-agent persona file describing beliefs/values."""
+        if not agent_id:
+            return None
+        persona_path = os.path.join(current_dir, "skills", "personas", f"{agent_id}.md")
+        try:
+            with open(persona_path, "r", encoding="utf-8") as f:
+                content = f.read().strip()
+                return content or None
+        except FileNotFoundError:
+            return None

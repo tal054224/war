@@ -80,6 +80,7 @@ async def test_get_local_map_with_units(blue_sector_graph):
         {"sector_id": "south_sector", "controlling_faction_id": "red_team", "enemy_count": 2},
     ]
     factory = make_session_factory({
+        "COUNT(*) AS enemy_count": [],
         "FROM units": unit_rows,
         "FROM sectors": neighbor_rows,
     })
@@ -104,6 +105,44 @@ async def test_get_local_map_with_units(blue_sector_graph):
 
     # Enemy count shown for south sector
     assert "2" in result
+
+
+# ---------------------------------------------------------------------------
+# 3b. get_local_map — reports enemies in the SAME sector as your unit
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_get_local_map_reports_same_sector_enemy(blue_sector_graph):
+    unit_rows = [
+        {
+            "unit_id": "armor_1",
+            "name": "1st Armor",
+            "unit_type": "armor",
+            "combat_effectiveness": 80,
+            "status": "idle",
+            "sector_id": "home",
+            "controlling_faction_id": "blue_team",
+        }
+    ]
+    # Enemy co-located query returns 2 enemies in 'home'. Keyed on a substring
+    # unique to that query and placed first (it also contains "FROM units").
+    same_sector_enemy_rows = [{"current_sector_id": "home", "enemy_count": 2}]
+    factory = make_session_factory({
+        "COUNT(*) AS enemy_count": same_sector_enemy_rows,
+        "FROM units": unit_rows,
+        "FROM sectors": [],
+    })
+    tools = create_battalion_tools(
+        agent_id="blue_batt_north",
+        faction_id="blue_team",
+        clearance_level=2,
+        current_tick_fn=lambda: 1,
+        session_factory=factory,
+        sector_graph=blue_sector_graph,
+    )
+    get_local_map = next(t for t in tools if t.__name__ == "get_local_map")
+    result = await get_local_map()
+    assert "ENEMY_IN_SECTOR=2" in result
 
 
 # ---------------------------------------------------------------------------
@@ -176,3 +215,102 @@ async def test_issue_order_disconnected_sector(blue_sector_graph):
     result = await issue_order("armor_1", "move", "deep_rear_sector")
     assert "ERROR" in result
     assert "not connected" in result
+
+
+# ---------------------------------------------------------------------------
+# 7. issue_order — re-issuing an identical in-flight order is a no-op
+#    (regression: prevents the livelock where re-commanding the same move
+#     every tick resets ticks_remaining so the unit never arrives)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_issue_order_identical_pending_is_noop(blue_sector_graph):
+    unit_rows = [
+        {
+            "unit_id": "armor_1",
+            "current_sector_id": "home",
+            "combat_effectiveness": 80,
+            "travel_time_ticks": 2,
+        }
+    ]
+    existing_order = [{"ticks_remaining": 2}]
+    factory = make_session_factory({
+        "FROM units": unit_rows,
+        "ticks_remaining FROM active_orders": existing_order,
+    })
+    tools = create_battalion_tools(
+        agent_id="blue_batt_north",
+        faction_id="blue_team",
+        clearance_level=2,
+        current_tick_fn=lambda: 5,
+        session_factory=factory,
+        sector_graph=blue_sector_graph,
+    )
+    issue_order = next(t for t in tools if t.__name__ == "issue_order")
+    result = await issue_order("armor_1", "move", "east_sector")
+    assert "No change" in result
+    assert "ETA: 2" in result
+    assert "ERROR" not in result
+
+
+# ---------------------------------------------------------------------------
+# 7b. issue_order — force=True overrides an identical in-flight order
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_issue_order_force_overrides_identical(blue_sector_graph):
+    unit_rows = [
+        {
+            "unit_id": "armor_1",
+            "current_sector_id": "home",
+            "combat_effectiveness": 80,
+            "travel_time_ticks": 2,
+        }
+    ]
+    existing_order = [{"ticks_remaining": 2}]
+    factory = make_session_factory({
+        "FROM units": unit_rows,
+        "ticks_remaining FROM active_orders": existing_order,
+    })
+    tools = create_battalion_tools(
+        agent_id="blue_batt_north",
+        faction_id="blue_team",
+        clearance_level=2,
+        current_tick_fn=lambda: 5,
+        session_factory=factory,
+        sector_graph=blue_sector_graph,
+    )
+    issue_order = next(t for t in tools if t.__name__ == "issue_order")
+    result = await issue_order("armor_1", "move", "east_sector", force=True)
+    assert "Order issued" in result
+    assert "No change" not in result
+
+
+# ---------------------------------------------------------------------------
+# 8. issue_order — a genuinely new order (no matching pending) still issues
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_issue_order_new_order_issues(blue_sector_graph):
+    unit_rows = [
+        {
+            "unit_id": "armor_1",
+            "current_sector_id": "home",
+            "combat_effectiveness": 80,
+            "travel_time_ticks": 2,
+        }
+    ]
+    # No "ticks_remaining FROM active_orders" key -> no identical pending order.
+    factory = make_session_factory({"FROM units": unit_rows})
+    tools = create_battalion_tools(
+        agent_id="blue_batt_north",
+        faction_id="blue_team",
+        clearance_level=2,
+        current_tick_fn=lambda: 1,
+        session_factory=factory,
+        sector_graph=blue_sector_graph,
+    )
+    issue_order = next(t for t in tools if t.__name__ == "issue_order")
+    result = await issue_order("armor_1", "move", "east_sector")
+    assert "Order issued" in result
+    assert "ETA: 2" in result

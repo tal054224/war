@@ -80,7 +80,41 @@ async def _get_local_map(
         if not own_units:
             return "You currently have no units under your command."
 
+        # Pending (in-flight) orders per unit, so the commander can see a unit is
+        # already executing an order and does not re-issue it every tick.
+        pending_orders: dict = {}
+        unit_ids = [u["unit_id"] for u in own_units]
+        if unit_ids:
+            result = await session.execute(
+                sql_text("""
+                    SELECT unit_id, action_type, target_sector_id, ticks_remaining
+                    FROM active_orders
+                    WHERE status = 'pending' AND unit_id = ANY(:ids)
+                """),
+                {"ids": unit_ids},
+            )
+            pending_orders = {r["unit_id"]: r for r in result.mappings().all()}
+
         own_sectors: dict = {u["sector_id"]: u for u in own_units}
+
+        # Enemies standing in the SAME sector as one of your units. Only a bare
+        # count — no further intel (per design: you only detect co-located enemies).
+        same_sector_enemies: dict = {}
+        own_sector_ids = list(own_sectors)
+        if own_sector_ids:
+            result = await session.execute(
+                sql_text("""
+                    SELECT current_sector_id, COUNT(*) AS enemy_count
+                    FROM units
+                    WHERE faction_id = :enemy AND combat_effectiveness > 0
+                      AND current_sector_id = ANY(:ids)
+                    GROUP BY current_sector_id
+                """),
+                {"enemy": enemy_faction, "ids": own_sector_ids},
+            )
+            same_sector_enemies = {
+                r["current_sector_id"]: r["enemy_count"] for r in result.mappings().all()
+            }
 
         # One-hop neighbors via NetworkX — no SQL needed for topology.
         # neighbor_links: neighbor_id -> (own_sid, travel_time_ticks)
@@ -120,10 +154,23 @@ async def _get_local_map(
         eff = u["combat_effectiveness"]
         emoji = "🟢" if eff >= 70 else "🟡" if eff >= 40 else "🔴"
         attrs = _node_attrs(sector_graph, u["sector_id"])
+        order = pending_orders.get(u["unit_id"])
+        if order:
+            order_str = (
+                f" ORDER=IN_PROGRESS ({order['action_type']}→{order['target_sector_id']}, "
+                f"ETA={order['ticks_remaining']} ticks — do NOT re-issue)"
+            )
+        else:
+            order_str = " ORDER=none (awaiting orders)"
+        enemies_here = same_sector_enemies.get(u["sector_id"], 0)
+        contact_str = (
+            f" ⚔️ ENEMY_IN_SECTOR={enemies_here} (engaged here)" if enemies_here else ""
+        )
         lines.append(
             f"  {emoji} unit_id={u['unit_id']} type={u['unit_type']} eff={eff}% "
             f"status={u['status']} sector_id={u['sector_id']} "
             f"sector_name={attrs.get('name', u['sector_id'])} terrain={attrs.get('terrain_type', '?')}"
+            f"{order_str}{contact_str}"
         )
 
     lines.append("\nYOUR SECTORS:")
@@ -168,8 +215,18 @@ def create_battalion_tools(
     """Create battalion-commander-specific tactical tools bound to an agent's identity."""
     _sector_graph = sector_graph if sector_graph is not None else nx.Graph()
 
-    async def issue_order(unit_id: str, action_type: str, target_sector_id: str) -> str:
-        """Issue move/attack/defend/retreat orders to a unit."""
+    async def issue_order(
+        unit_id: str, action_type: str, target_sector_id: str, force: bool = False
+    ) -> str:
+        """Issue move/attack/defend/retreat orders to a unit.
+
+        If the unit already has an order to a DIFFERENT action/destination, this
+        redirects it immediately (the old order is cancelled) — use this to react
+        to emergencies. If the unit already has the SAME order in progress,
+        re-issuing is blocked by default to avoid resetting its countdown (which
+        would freeze the unit in place); pass force=True to deliberately override
+        and restart it anyway.
+        """
         if action_type not in _VALID_ACTIONS:
             return f"ERROR: Invalid action_type '{action_type}'. Must be one of: {', '.join(sorted(_VALID_ACTIONS))}."
 
@@ -202,6 +259,33 @@ def create_battalion_tools(
                         else:
                             return f"ERROR: Sector '{target_sector_id}' not connected."
 
+                    # Idempotent re-issue guard: if this unit already has a pending
+                    # order for the SAME action+target, re-issuing would cancel the
+                    # in-flight order and reset its countdown, livelocking the unit
+                    # so the move never resolves. Block it UNLESS the commander
+                    # explicitly forces an override (e.g. to deliberately restart).
+                    # A DIFFERENT order (new destination/action) always supersedes,
+                    # so the commander can still redirect forces in an emergency.
+                    if not force:
+                        existing = await session.execute(
+                            sql_text(
+                                "SELECT ticks_remaining FROM active_orders"
+                                " WHERE unit_id = :uid AND status = 'pending'"
+                                " AND action_type = :action AND target_sector_id = :target"
+                            ),
+                            {"uid": unit_id, "action": action_type, "target": target_sector_id},
+                        )
+                        existing_row = existing.mappings().first()
+                        if existing_row is not None:
+                            eta = existing_row["ticks_remaining"]
+                            return (
+                                f"No change: {unit_id} is already executing {action_type} to "
+                                f"{target_sector_id} (ETA: {eta} ticks). To redirect it elsewhere, "
+                                f"issue a new target; to deliberately restart this same order, "
+                                f"call again with force=True."
+                            )
+
+                    # Supersede any existing pending order (redirect or forced restart).
                     await session.execute(
                         sql_text(
                             "UPDATE active_orders SET status = 'cancelled'"
@@ -248,11 +332,35 @@ def create_battalion_tools(
                 )
                 units = result.mappings().all()
 
+                pending_orders: dict = {}
+                unit_ids = [u["unit_id"] for u in units]
+                if unit_ids:
+                    result = await session.execute(
+                        sql_text("""
+                            SELECT unit_id, action_type, target_sector_id, ticks_remaining
+                            FROM active_orders
+                            WHERE status = 'pending' AND unit_id = ANY(:ids)
+                        """),
+                        {"ids": unit_ids},
+                    )
+                    pending_orders = {r["unit_id"]: r for r in result.mappings().all()}
+
             if not units:
                 return "No units under your command."
+
+            def _order_str(unit_id: str) -> str:
+                o = pending_orders.get(unit_id)
+                if o:
+                    return (
+                        f" — IN-FLIGHT ORDER: {o['action_type']}→{o['target_sector_id']}"
+                        f" (ETA {o['ticks_remaining']} ticks, do not re-issue)"
+                    )
+                return " — no active order"
+
             return "\n".join(
                 f"• {u['unit_id']} ({u['unit_type']}) — {u['current_sector_id']}"
                 f" ({u['terrain_type']}) — {u['combat_effectiveness']}% — {u['status']}"
+                f"{_order_str(u['unit_id'])}"
                 for u in units
             )
         except Exception as e:

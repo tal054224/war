@@ -7,25 +7,87 @@ module-level singleton (`cost_tracker`) is updated from `agent.run()` and
 `agent/embedding.py`, and surfaced in the game-state so the frontend can show a
 live running total.
 
-Prices are USD per 1,000,000 tokens.
+The tracker is model-aware: it prices tokens using the LLM configured via
+`WAR_AGENT_MODEL` (the same env var `agent/agent.py` reads), looked up in
+`GEMINI_PRICES_USD_PER_M`. Unknown models fall back to gemini-2.5-flash-lite.
+
+Prices below are the Gemini API paid-tier rates in USD per 1,000,000 tokens,
+sourced from https://ai.google.dev/gemini-api/docs/pricing. For tiered models
+(different rates above 200k-token prompts) we use the standard <=200k-token
+rate — the war briefings are only a few thousand tokens each, well under the
+threshold.
 """
 
+import logging
+import os
 import threading
 
-# gemini-2.5-flash-lite
-GEMINI_INPUT_USD_PER_M = 0.10
-GEMINI_OUTPUT_USD_PER_M = 0.40
-# text-embedding-004
-EMBEDDING_USD_PER_M = 0.025
+logger = logging.getLogger(__name__)
+
+# Per-model Gemini text-generation prices, USD per 1,000,000 tokens.
+# Each entry is {input, output}; the output price includes "thinking" tokens.
+GEMINI_PRICES_USD_PER_M: dict[str, dict[str, float]] = {
+    # --- Gemini 2.5 family ---
+    "gemini-2.5-pro": {"input": 1.25, "output": 10.00},
+    "gemini-2.5-flash": {"input": 0.30, "output": 2.50},
+    "gemini-2.5-flash-lite": {"input": 0.10, "output": 0.40},
+    # --- Gemini 2.0 family ---
+    "gemini-2.0-flash": {"input": 0.10, "output": 0.40},
+    "gemini-2.0-flash-lite": {"input": 0.075, "output": 0.30},
+    # --- Gemini 3 family ---
+    "gemini-3-pro-preview": {"input": 2.00, "output": 12.00},
+    "gemini-3-flash": {"input": 0.25, "output": 1.50},
+}
+
+# Embedding-model prices, USD per 1,000,000 tokens.
+EMBEDDING_PRICES_USD_PER_M: dict[str, float] = {
+    "text-embedding-004": 0.025,
+    "gemini-embedding-001": 0.15,
+}
+
+DEFAULT_LLM_MODEL = "gemini-2.5-flash-lite"
+DEFAULT_EMBEDDING_MODEL = "text-embedding-004"
 
 _PER_MILLION = 1_000_000
 
 
-class CostTracker:
-    """Thread-safe cumulative token/cost accumulator."""
+def resolve_llm_prices(model: str) -> dict[str, float]:
+    """Return {input, output} USD/M for a model, defaulting to flash-lite."""
+    prices = GEMINI_PRICES_USD_PER_M.get(model)
+    if prices is None:
+        logger.warning(
+            "No price entry for LLM model %r; falling back to %s pricing.",
+            model, DEFAULT_LLM_MODEL,
+        )
+        prices = GEMINI_PRICES_USD_PER_M[DEFAULT_LLM_MODEL]
+    return prices
 
-    def __init__(self) -> None:
+
+def resolve_embedding_price(model: str) -> float:
+    """Return USD/M for an embedding model, defaulting to text-embedding-004."""
+    price = EMBEDDING_PRICES_USD_PER_M.get(model)
+    if price is None:
+        logger.warning(
+            "No price entry for embedding model %r; falling back to %s pricing.",
+            model, DEFAULT_EMBEDDING_MODEL,
+        )
+        price = EMBEDDING_PRICES_USD_PER_M[DEFAULT_EMBEDDING_MODEL]
+    return price
+
+
+class CostTracker:
+    """Thread-safe cumulative token/cost accumulator, priced per model."""
+
+    def __init__(
+        self,
+        model: str = DEFAULT_LLM_MODEL,
+        embedding_model: str = DEFAULT_EMBEDDING_MODEL,
+    ) -> None:
         self._lock = threading.Lock()
+        self.model = model
+        self.embedding_model = embedding_model
+        self._llm_prices = resolve_llm_prices(model)
+        self._embedding_price = resolve_embedding_price(embedding_model)
         self.reset()
 
     def reset(self) -> None:
@@ -56,9 +118,9 @@ class CostTracker:
     @property
     def total_cost_usd(self) -> float:
         cost = (
-            self.input_tokens * GEMINI_INPUT_USD_PER_M
-            + self.output_tokens * GEMINI_OUTPUT_USD_PER_M
-            + self.embedding_tokens * EMBEDDING_USD_PER_M
+            self.input_tokens * self._llm_prices["input"]
+            + self.output_tokens * self._llm_prices["output"]
+            + self.embedding_tokens * self._embedding_price
         ) / _PER_MILLION
         # Round to sub-cent precision; costs are estimates.
         return round(cost, 6)
@@ -67,6 +129,8 @@ class CostTracker:
         """Immutable view of the current totals for the API/game-state."""
         with self._lock:
             return {
+                "model": self.model,
+                "embedding_model": self.embedding_model,
                 "input_tokens": self.input_tokens,
                 "output_tokens": self.output_tokens,
                 "embedding_tokens": self.embedding_tokens,
@@ -78,4 +142,8 @@ class CostTracker:
 
 
 # Process-wide singleton shared by the agent, embedding wrapper, and API.
-cost_tracker = CostTracker()
+# Priced from the same model env var the agent uses, so the running total on the
+# frontend reflects whatever Gemini model is actually driving the simulation.
+cost_tracker = CostTracker(
+    model=os.getenv("WAR_AGENT_MODEL", DEFAULT_LLM_MODEL),
+)
