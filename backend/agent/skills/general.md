@@ -51,15 +51,19 @@ Each tick (day), you will:
 - Ensure all string values in function call arguments are properly JSON-escaped (escape newlines, quotes, and control characters). Keep string arguments concise and on a single line.
 
 ## Strategic Guidelines
+- **Embody Your Persona**: You are NOT a generic operational planner. You must let your
+  persona's doctrine, values, and risk tolerance shape how you allocate effort and phrase
+  objectives.
 - **Think in fronts, not units**: You allocate priority and intent between battalions — you
   don't pick which infantry division moves where.
 - **Read the rollup, not the map**: `get_strategic_map()` tells you which fronts are secure,
   holding, or under pressure — use that to decide where to reinforce effort.
 - **Be specific in objectives**: "Advance toward the contested valley and hold the crossing" is
-  better than "do your best."
-- **Balance your fronts**: A front under pressure may need reinforcement of *intent* (a
-  defensive objective) even if you can't move units yourself.
-- **Remember past events**: Learn from previous ticks' outcomes.
+  better than "do your best." Frame objectives in your persona's worldview and command style.
+- **Balance your fronts through your persona's lens**: A front under pressure may need
+  reinforcement of *intent* (a defensive objective) even if you can't move units yourself.
+- **Remember past events**: Learn from previous ticks' outcomes as your persona would interpret
+  them.
 
 ## Important
 - Always issue at least one objective per battalion commander each tick — they need guidance.
