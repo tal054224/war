@@ -69,7 +69,13 @@ async def _send_inbox_message(
 
 
 async def _fetch_inbox_messages(
-    session_factory, agent_id, faction_id, clearance, since_tick, filter_target=False
+    session_factory,
+    agent_id,
+    faction_id,
+    clearance,
+    since_tick,
+    filter_target=False,
+    max_tick=None,
 ):
     """Helper to fetch and format inbox messages visible to an agent."""
     query = """
@@ -77,6 +83,15 @@ async def _fetch_inbox_messages(
         FROM intelligence_reports
         WHERE classification_level <= :clearance AND tick_published >= :since_tick
     """
+    params = {
+        "faction": faction_id,
+        "clearance": clearance,
+        "since_tick": since_tick,
+        "agent": agent_id,
+    }
+    if max_tick is not None:
+        query += " AND tick_published <= :max_tick"
+        params["max_tick"] = max_tick
     if filter_target:
         query += " AND target_agent_id = :agent"
     else:
@@ -84,13 +99,7 @@ async def _fetch_inbox_messages(
 
     async with session_factory() as session:
         result = await session.execute(
-            sql_text(query + " ORDER BY tick_published DESC, report_id DESC"),
-            {
-                "faction": faction_id,
-                "clearance": clearance,
-                "since_tick": since_tick,
-                "agent": agent_id,
-            },
+            sql_text(query + " ORDER BY tick_published DESC, report_id DESC"), params
         )
         rows = result.mappings().all()
 
@@ -124,7 +133,13 @@ async def _send_intel_report(
 
 
 async def _fetch_intel_reports(
-    session_factory, agent_id, faction_id, clearance, since_tick, filter_target=False
+    session_factory,
+    agent_id,
+    faction_id,
+    clearance,
+    since_tick,
+    filter_target=False,
+    max_tick=None,
 ):
     """Backward-compatible wrapper over the inbox abstraction."""
     return await _fetch_inbox_messages(
@@ -134,6 +149,7 @@ async def _fetch_intel_reports(
         clearance=clearance,
         since_tick=since_tick,
         filter_target=filter_target,
+        max_tick=max_tick,
     )
 
 

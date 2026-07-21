@@ -89,7 +89,6 @@ class Orchestrator:
                     SELECT agent_id, name, role, faction_id, clearance_level,
                            memory_budget_chars
                     FROM agents
-                    WHERE role IN ('pm', 'general', 'battalion_cmdr')
                 """)
             )
             agents_data = result.mappings().all()
@@ -311,24 +310,33 @@ class Orchestrator:
 
     async def _phase_plan(self, tick: int) -> dict:
         """
-        Run all agents' planning phase in three sequential sub-phases, each
-        concurrent across factions:
+        Run every loaded agent once as a single concurrent agent-step.
 
-        Order: PMs (concurrent) -> Generals/theater (concurrent) -> Battalion
-        Commanders (concurrent). Each tier acts only after reading directives
-        from the tier above, so intent flows down before tactical execution.
+        No role-tier orchestration is enforced here. Inter-agent command flow now
+        propagates through inbox delivery over successive ticks.
         """
         results = {}
+        tasks = {}
+        for aid in sorted(self._agents):
+            agent = self._agents[aid]
+            context = self._build_plan_context(agent, tick)
+            tasks[aid] = asyncio.create_task(self._run_agent_safe(agent, context, tick))
 
-        # Separate agents by role
-        pms = {aid: a for aid, a in self._agents.items() if a.role == "pm"}
-        generals = {aid: a for aid, a in self._agents.items() if a.role == "general"}
-        battalions = {aid: a for aid, a in self._agents.items() if a.role == "battalion_cmdr"}
+        if tasks:
+            responses = await asyncio.gather(*tasks.values(), return_exceptions=True)
+            for aid, response in zip(tasks.keys(), responses):
+                if isinstance(response, BaseException):
+                    logger.error("Agent %s (%s) failed: %s", aid, self._agents[aid].role, response)
+                    results[aid] = f"ERROR: {response}"
+                else:
+                    results[aid] = str(response)[:200]
 
-        # Phase 2a: PMs plan simultaneously
-        pm_tasks = {}
-        for aid, agent in pms.items():
-            context = (
+        return results
+
+    def _build_plan_context(self, agent: WarAgent, tick: int) -> str:
+        """Role-tailored planning brief; defaults to a generic brief for new roles."""
+        if agent.role == "pm":
+            return (
                 f"It is tick {tick} of the war. You are {agent.name}, the Prime Minister.\n"
                 f"Review your intelligence and memories, then issue a strategic directive "
                 f"to your theater general.\n\n"
@@ -336,21 +344,8 @@ class Orchestrator:
                 f"then issue_directive() to your general."
                 + _INTENT_INSTRUCTION
             )
-            pm_tasks[aid] = asyncio.create_task(self._run_agent_safe(agent, context, tick))
-
-        if pm_tasks:
-            pm_responses = await asyncio.gather(*pm_tasks.values(), return_exceptions=True)
-            for aid, response in zip(pm_tasks.keys(), pm_responses):
-                if isinstance(response, Exception):
-                    logger.error("PM %s failed: %s", aid, response)
-                    results[aid] = f"ERROR: {response}"
-                else:
-                    results[aid] = response[:200]
-
-        # Phase 2b: Generals (theater) plan simultaneously — intent only, no unit control
-        general_tasks = {}
-        for aid, agent in generals.items():
-            context = (
+        if agent.role == "general":
+            return (
                 f"It is tick {tick} of the war. You are {agent.name}, theater commander.\n"
                 f"Read your directive from the PM, review the strategic map, "
                 f"then assign an objective to each of your battalion commanders and "
@@ -358,21 +353,8 @@ class Orchestrator:
                 f"Start by calling read_directives() and get_strategic_map()."
                 + _INTENT_INSTRUCTION
             )
-            general_tasks[aid] = asyncio.create_task(self._run_agent_safe(agent, context, tick))
-
-        if general_tasks:
-            gen_responses = await asyncio.gather(*general_tasks.values(), return_exceptions=True)
-            for aid, response in zip(general_tasks.keys(), gen_responses):
-                if isinstance(response, Exception):
-                    logger.error("General %s failed: %s", aid, response)
-                    results[aid] = f"ERROR: {response}"
-                else:
-                    results[aid] = response[:200]
-
-        # Phase 2c: Battalion commanders plan simultaneously — tactical, local
-        battalion_tasks = {}
-        for aid, agent in battalions.items():
-            context = (
+        if agent.role == "battalion_cmdr":
+            return (
                 f"It is tick {tick} of the war. You are {agent.name}.\n"
                 f"Read your objective from your general, check your local tactical map "
                 f"and unit status, then issue orders to your units and send a situation "
@@ -380,18 +362,11 @@ class Orchestrator:
                 f"Start by calling read_directives(), get_local_map(), and request_unit_status()."
                 + _INTENT_INSTRUCTION
             )
-            battalion_tasks[aid] = asyncio.create_task(self._run_agent_safe(agent, context, tick))
-
-        if battalion_tasks:
-            batt_responses = await asyncio.gather(*battalion_tasks.values(), return_exceptions=True)
-            for aid, response in zip(battalion_tasks.keys(), batt_responses):
-                if isinstance(response, Exception):
-                    logger.error("Battalion commander %s failed: %s", aid, response)
-                    results[aid] = f"ERROR: {response}"
-                else:
-                    results[aid] = response[:200]
-
-        return results
+        return (
+            f"It is tick {tick} of the war. You are {agent.name} ({agent.role}).\n"
+            f"Review your latest intelligence and memories, then act for your role."
+            + _INTENT_INSTRUCTION
+        )
 
     async def _inject_memories(self, agent: WarAgent, context: str) -> str:
         """

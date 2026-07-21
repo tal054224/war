@@ -385,6 +385,7 @@ def create_battalion_tools(
                 clearance_level,
                 max(0, current_tick_fn() - 1),
                 filter_target=True,
+                max_tick=max(0, current_tick_fn() - 1),
             )
         except Exception as e:
             logger.exception("Error in read_directives: %s", e)

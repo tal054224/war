@@ -85,6 +85,7 @@ def create_general_tools(
                 clearance_level,
                 max(0, current_tick_fn() - 1),
                 filter_target=True,
+                max_tick=max(0, current_tick_fn() - 1),
             )
         except Exception as e:
             logger.exception("Error in read_directives: %s", e)
@@ -99,6 +100,7 @@ def create_general_tools(
                 faction_id,
                 clearance_level,
                 max(0, current_tick_fn() - 1),
+                max_tick=max(0, current_tick_fn() - 1),
             )
         except Exception as e:
             logger.exception("Error in read_intel_reports: %s", e)
