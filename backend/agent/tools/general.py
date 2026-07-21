@@ -83,7 +83,7 @@ def create_general_tools(
                 agent_id,
                 faction_id,
                 clearance_level,
-                max(0, current_tick_fn() - 1),
+                0,
                 filter_target=True,
                 max_tick=max(0, current_tick_fn() - 1),
             )
@@ -99,7 +99,7 @@ def create_general_tools(
                 agent_id,
                 faction_id,
                 clearance_level,
-                max(0, current_tick_fn() - 1),
+                0,
                 max_tick=max(0, current_tick_fn() - 1),
             )
         except Exception as e:

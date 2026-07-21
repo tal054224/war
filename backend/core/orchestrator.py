@@ -325,9 +325,11 @@ class Orchestrator:
         if tasks:
             responses = await asyncio.gather(*tasks.values(), return_exceptions=True)
             for aid, response in zip(tasks.keys(), responses):
-                if isinstance(response, BaseException):
+                if isinstance(response, Exception):
                     logger.error("Agent %s (%s) failed: %s", aid, self._agents[aid].role, response)
                     results[aid] = f"ERROR: {response}"
+                elif isinstance(response, BaseException):
+                    raise response
                 else:
                     results[aid] = str(response)[:200]
 

@@ -18,6 +18,7 @@ from agent.tools.shared import (
 )
 from agent.tools.general import create_general_tools
 from agent.tools.pm import create_pm_tools
+from agent.tools.battalion import create_battalion_tools
 from tests.conftest import FakeSession, make_session_factory
 
 
@@ -169,6 +170,10 @@ async def test_chain_of_command_messages_propagate_one_hop_per_tick():
 
             if "SELECT AGENT_ID, NAME, ROLE FROM AGENTS" in sql and "SUPERIOR_AGENT_ID = :SID" in sql:
                 return FakeResult([{"agent_id": "blue_general", "name": "Blue General", "role": "general"}])
+            if "SELECT AGENT_ID FROM AGENTS" in sql and "SUPERIOR_AGENT_ID = :GENERAL" in sql:
+                if p.get("bid") == "blue_batt_north" and p.get("general") == "blue_general":
+                    return FakeResult([{"agent_id": "blue_batt_north"}])
+                return FakeResult([])
 
             if "DELETE FROM INTELLIGENCE_REPORTS" in sql:
                 reports[:] = [
@@ -267,6 +272,137 @@ async def test_chain_of_command_messages_propagate_one_hop_per_tick():
     tick["value"] = 2
     next_tick = await general_tools["read_directives"]()
     assert "Hold the center." in next_tick
+
+
+@pytest.mark.asyncio
+async def test_chain_of_command_pm_to_general_to_battalion_is_multi_tick():
+    """
+    End-to-end hop latency:
+      - PM directive sent at T is first read by General at T+1.
+      - General objective sent at T+1 is first read by Battalion at T+2.
+    """
+    reports: list[dict] = []
+    tick = {"value": 1}
+
+    class Session:
+        async def execute(self, stmt, params=None):
+            from tests.conftest import FakeResult
+            sql = str(stmt).upper()
+            p = params or {}
+
+            if "SELECT AGENT_ID, NAME, ROLE FROM AGENTS" in sql and "SUPERIOR_AGENT_ID = :SID" in sql:
+                return FakeResult([{"agent_id": "blue_general", "name": "Blue General", "role": "general"}])
+            if "SELECT AGENT_ID FROM AGENTS" in sql and "SUPERIOR_AGENT_ID = :GENERAL" in sql:
+                if p.get("bid") == "blue_batt_north" and p.get("general") == "blue_general":
+                    return FakeResult([{"agent_id": "blue_batt_north"}])
+                return FakeResult([])
+            if "DELETE FROM INTELLIGENCE_REPORTS" in sql:
+                reports[:] = [
+                    r for r in reports
+                    if not (
+                        r["tick_published"] == p["tick"]
+                        and r["faction_id"] == p["faction"]
+                        and r["sender_agent_id"] == p["sender"]
+                        and r["target_agent_id"] == p["target"]
+                        and r["topic"] == p["topic"]
+                    )
+                ]
+                return FakeResult([])
+            if "INSERT INTO INTELLIGENCE_REPORTS" in sql:
+                reports.append(
+                    {
+                        "report_id": len(reports) + 1,
+                        "tick_published": p["tick"],
+                        "classification_level": p["clearance"],
+                        "faction_id": p["faction"],
+                        "sender_agent_id": p["sender"],
+                        "target_agent_id": p["target"],
+                        "topic": p["topic"],
+                        "content": p["content"],
+                        "is_priority": p["priority"],
+                    }
+                )
+                return FakeResult([])
+            if "FROM INTELLIGENCE_REPORTS" in sql:
+                visible = []
+                for r in reports:
+                    if r["classification_level"] > p["clearance"]:
+                        continue
+                    if r["tick_published"] < p["since_tick"]:
+                        continue
+                    if "max_tick" in p and r["tick_published"] > p["max_tick"]:
+                        continue
+                    if "TARGET_AGENT_ID = :AGENT" in sql and r["target_agent_id"] != p["agent"]:
+                        continue
+                    visible.append(
+                        {
+                            "report_id": r["report_id"],
+                            "tick_published": r["tick_published"],
+                            "sender_agent_id": r["sender_agent_id"],
+                            "topic": r["topic"],
+                            "content": r["content"],
+                            "is_priority": r["is_priority"],
+                        }
+                    )
+                visible.sort(key=lambda r: (r["tick_published"], r["report_id"]), reverse=True)
+                return FakeResult(visible)
+            return FakeResult([])
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        def begin(self):
+            return self
+
+    @asynccontextmanager
+    async def factory():
+        yield Session()
+
+    pm_tools = {
+        t.__name__: t
+        for t in create_pm_tools(
+            agent_id="blue_pm",
+            faction_id="blue_team",
+            clearance_level=3,
+            current_tick_fn=lambda: tick["value"],
+            session_factory=factory,
+        )
+    }
+    general_tools = {
+        t.__name__: t
+        for t in create_general_tools(
+            agent_id="blue_general",
+            faction_id="blue_team",
+            clearance_level=3,
+            current_tick_fn=lambda: tick["value"],
+            session_factory=factory,
+        )
+    }
+    battalion_tools = {
+        t.__name__: t
+        for t in create_battalion_tools(
+            agent_id="blue_batt_north",
+            faction_id="blue_team",
+            clearance_level=3,
+            current_tick_fn=lambda: tick["value"],
+            session_factory=factory,
+        )
+    }
+
+    await pm_tools["issue_directive"]("blue_general", "Hold the center.")
+    assert "No intelligence reports" in await general_tools["read_directives"]()
+
+    tick["value"] = 2
+    assert "Hold the center." in await general_tools["read_directives"]()
+    await general_tools["assign_objective"]("blue_batt_north", "Secure north sector.")
+    assert "No intelligence reports" in await battalion_tools["read_directives"]()
+
+    tick["value"] = 3
+    battalion_view = await battalion_tools["read_directives"]()
+    assert "Secure north sector." in battalion_view
 
 
 # ---------------------------------------------------------------------------
