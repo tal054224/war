@@ -2,7 +2,7 @@
 Tests for shared tool helpers.
 
 Behaviors covered:
-  9.  _fetch_intel_reports returns only messages at or below the caller's clearance level
+  9.  _fetch_inbox_messages returns only messages at or below the caller's clearance level
   10. _get_strategic_snapshot computes territory control % correctly
 """
 
@@ -11,20 +11,20 @@ from contextlib import asynccontextmanager
 import pytest
 
 from agent.tools.shared import (
-    _fetch_intel_reports,
+    _fetch_inbox_messages,
     _get_general_snapshot,
     _get_pm_snapshot,
-    _send_intel_report,
+    _send_inbox_message,
 )
 from tests.conftest import FakeSession, make_session_factory
 
 
 # ---------------------------------------------------------------------------
-# _send_intel_report — idempotent per (tick, sender, target, topic)
+# _send_inbox_message — idempotent per (tick, sender, target, topic)
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_send_intel_report_replaces_same_sender_target_topic_at_same_tick():
+async def test_send_inbox_message_replaces_same_sender_target_topic_at_same_tick():
     """
     A malformed-function-call retry re-runs a whole turn, so tool calls that
     already committed in the failed attempt run again. Publishing an order must
@@ -42,7 +42,7 @@ async def test_send_intel_report_replaces_same_sender_target_topic_at_same_tick(
     async def factory():
         yield RecordingSession({})
 
-    await _send_intel_report(
+    await _send_inbox_message(
         factory,
         tick=1,
         faction_id="red_team",
@@ -66,20 +66,53 @@ async def test_send_intel_report_replaces_same_sender_target_topic_at_same_tick(
 
 
 # ---------------------------------------------------------------------------
-# 9. _fetch_intel_reports — clearance filtering
+# _send_inbox_message — optional priority/urgent flag is persisted
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_fetch_intel_reports_empty():
+async def test_send_inbox_message_records_priority_flag():
+    executed: list[tuple[str, dict]] = []
+
+    class RecordingSession(FakeSession):
+        async def execute(self, stmt, params=None):
+            executed.append((str(stmt), params or {}))
+            return await super().execute(stmt, params)
+
+    @asynccontextmanager
+    async def factory():
+        yield RecordingSession({})
+
+    await _send_inbox_message(
+        factory,
+        tick=1,
+        faction_id="blue_team",
+        sender_id="blue_pm",
+        target_id="blue_general",
+        topic="direct_order",
+        content="Urgent: hold capital.",
+        priority=True,
+    )
+
+    inserts = [(s, p) for s, p in executed if "INSERT INTO INTELLIGENCE_REPORTS" in s.upper()]
+    assert inserts, "expected inbox insert"
+    assert inserts[0][1]["priority"] is True
+
+
+# ---------------------------------------------------------------------------
+# 9. _fetch_inbox_messages — clearance filtering
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_fetch_inbox_messages_empty():
     factory = make_session_factory({"FROM intelligence_reports": []})
-    result = await _fetch_intel_reports(
+    result = await _fetch_inbox_messages(
         factory, "blue_batt_north", "blue_team", clearance=2, since_tick=0
     )
     assert "No intelligence reports" in result
 
 
 @pytest.mark.asyncio
-async def test_fetch_intel_reports_returns_available_messages():
+async def test_fetch_inbox_messages_returns_available_messages():
     rows = [
         {
             "report_id": 1,
@@ -87,14 +120,34 @@ async def test_fetch_intel_reports_returns_available_messages():
             "sender_agent_id": "blue_general",
             "topic": "direct_order",
             "content": "Hold the northern line",
+            "is_priority": False,
         }
     ]
     factory = make_session_factory({"FROM intelligence_reports": rows})
-    result = await _fetch_intel_reports(
+    result = await _fetch_inbox_messages(
         factory, "blue_batt_north", "blue_team", clearance=2, since_tick=0
     )
     assert "Hold the northern line" in result
     assert "blue_general" in result
+
+
+@pytest.mark.asyncio
+async def test_fetch_inbox_messages_marks_priority():
+    rows = [
+        {
+            "report_id": 1,
+            "tick_published": 3,
+            "sender_agent_id": "blue_general",
+            "topic": "direct_order",
+            "content": "Fall back now.",
+            "is_priority": True,
+        }
+    ]
+    factory = make_session_factory({"FROM intelligence_reports": rows})
+    result = await _fetch_inbox_messages(
+        factory, "blue_batt_north", "blue_team", clearance=2, since_tick=0
+    )
+    assert "PRIORITY: urgent" in result
 
 
 # ---------------------------------------------------------------------------

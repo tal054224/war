@@ -127,7 +127,8 @@ CREATE TABLE intelligence_reports (
     sender_agent_id VARCHAR(50), -- Who sent it (NULL if it's an objective system report)
     target_agent_id VARCHAR(50), -- Direct message (NULL for broadcast)
     topic VARCHAR(50), -- 'combat_result', 'intel_intercept', 'direct_order'
-    content TEXT NOT NULL
+    content TEXT NOT NULL,
+    is_priority BOOLEAN NOT NULL DEFAULT FALSE -- Optional urgent-priority inbox flag
 );
 
 -- Domain 4: Simulation Control

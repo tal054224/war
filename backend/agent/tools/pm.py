@@ -11,10 +11,10 @@ PM Tools:
 import logging
 
 from agent.tools.shared import (
-    _fetch_intel_reports,
+    _fetch_inbox_messages,
     _get_pm_snapshot,
     _get_subordinates,
-    _send_intel_report,
+    _send_inbox_message,
 )
 
 logger = logging.getLogger(__name__)
@@ -41,13 +41,15 @@ def create_pm_tools(
             f"Your generals: {sorted(valid) or '(none)'}."
         )
 
-    async def issue_directive(target_general_id: str, content: str) -> str:
+    async def issue_directive(
+        target_general_id: str, content: str, priority: bool = False
+    ) -> str:
         """Issue a strategic directive to one of your theater generals."""
         try:
             ok, msg = await _resolve_general(target_general_id)
             if not ok:
                 return msg
-            await _send_intel_report(
+            await _send_inbox_message(
                 session_factory,
                 current_tick_fn(),
                 faction_id,
@@ -55,6 +57,7 @@ def create_pm_tools(
                 target_general_id,
                 "direct_order",
                 content,
+                priority=priority,
             )
             logger.info("PM %s issued directive to %s", agent_id, target_general_id)
             return f"Directive issued to {target_general_id}."
@@ -65,7 +68,7 @@ def create_pm_tools(
     async def read_intel_reports() -> str:
         """Read all available intelligence reports."""
         try:
-            return await _fetch_intel_reports(
+            return await _fetch_inbox_messages(
                 session_factory,
                 agent_id,
                 faction_id,
@@ -76,13 +79,15 @@ def create_pm_tools(
             logger.exception("Error in read_intel_reports: %s", e)
             return f"ERROR: {e}"
 
-    async def request_situation_report(general_id: str) -> str:
+    async def request_situation_report(
+        general_id: str, priority: bool = False
+    ) -> str:
         """Request a situation report from one of your theater generals."""
         try:
             ok, msg = await _resolve_general(general_id)
             if not ok:
                 return msg
-            await _send_intel_report(
+            await _send_inbox_message(
                 session_factory,
                 current_tick_fn(),
                 faction_id,
@@ -90,6 +95,7 @@ def create_pm_tools(
                 general_id,
                 "sitrep_request",
                 "The PM requests a sitrep.",
+                priority=priority,
             )
             return f"Situation report requested from {general_id}."
         except Exception as e:

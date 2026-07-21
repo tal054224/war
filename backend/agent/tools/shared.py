@@ -9,10 +9,18 @@ each role's tool module only contains what's unique to that role.
 from sqlalchemy import text as sql_text
 
 
-async def _send_intel_report(
-    session_factory, tick, faction_id, sender_id, target_id, topic, content, clearance=3
+async def _send_inbox_message(
+    session_factory,
+    tick,
+    faction_id,
+    sender_id,
+    target_id,
+    topic,
+    content,
+    clearance=3,
+    priority=False,
 ):
-    """Helper to send a message to the intelligence report stream.
+    """Helper to send a targeted message to an agent inbox.
 
     Idempotent per (tick, faction, sender, target, topic): re-publishing the
     same kind of report for the same tick REPLACES the earlier one instead of
@@ -44,8 +52,8 @@ async def _send_intel_report(
                 sql_text("""
                     INSERT INTO intelligence_reports
                         (tick_published, classification_level, faction_id,
-                         sender_agent_id, target_agent_id, topic, content)
-                    VALUES (:tick, :clearance, :faction, :sender, :target, :topic, :content)
+                         sender_agent_id, target_agent_id, topic, content, is_priority)
+                    VALUES (:tick, :clearance, :faction, :sender, :target, :topic, :content, :priority)
                 """),
                 {
                     "tick": tick,
@@ -55,16 +63,17 @@ async def _send_intel_report(
                     "target": target_id,
                     "topic": topic,
                     "content": content,
+                    "priority": priority,
                 },
             )
 
 
-async def _fetch_intel_reports(
+async def _fetch_inbox_messages(
     session_factory, agent_id, faction_id, clearance, since_tick, filter_target=False
 ):
-    """Helper to fetch and format intelligence reports."""
+    """Helper to fetch and format inbox messages visible to an agent."""
     query = """
-        SELECT report_id, tick_published, sender_agent_id, topic, content
+        SELECT report_id, tick_published, sender_agent_id, topic, content, is_priority
         FROM intelligence_reports
         WHERE classification_level <= :clearance AND tick_published >= :since_tick
     """
@@ -89,9 +98,42 @@ async def _fetch_intel_reports(
         return "No intelligence reports available."
     return "\n\n---\n\n".join(
         [
-            f"[Tick {r['tick_published']}] From: {r['sender_agent_id'] or 'SYSTEM'} | Topic: {r['topic']}\n{r['content']}"
+            f"[Tick {r['tick_published']}] From: {r['sender_agent_id'] or 'SYSTEM'}"
+            f" | Topic: {r['topic']}"
+            f"{' | PRIORITY: urgent' if r.get('is_priority') else ''}\n{r['content']}"
             for r in rows
         ]
+    )
+
+
+async def _send_intel_report(
+    session_factory, tick, faction_id, sender_id, target_id, topic, content, clearance=3, priority=False
+):
+    """Backward-compatible wrapper over the inbox abstraction."""
+    await _send_inbox_message(
+        session_factory=session_factory,
+        tick=tick,
+        faction_id=faction_id,
+        sender_id=sender_id,
+        target_id=target_id,
+        topic=topic,
+        content=content,
+        clearance=clearance,
+        priority=priority,
+    )
+
+
+async def _fetch_intel_reports(
+    session_factory, agent_id, faction_id, clearance, since_tick, filter_target=False
+):
+    """Backward-compatible wrapper over the inbox abstraction."""
+    return await _fetch_inbox_messages(
+        session_factory=session_factory,
+        agent_id=agent_id,
+        faction_id=faction_id,
+        clearance=clearance,
+        since_tick=since_tick,
+        filter_target=filter_target,
     )
 
 

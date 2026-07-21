@@ -16,9 +16,9 @@ import networkx as nx
 from sqlalchemy import text as sql_text
 
 from agent.tools.shared import (
-    _fetch_intel_reports,
+    _fetch_inbox_messages,
     _get_superior_agent_id,
-    _send_intel_report,
+    _send_inbox_message,
 )
 from core.constants import TERRAIN_DEFENSE_BONUS
 
@@ -378,7 +378,7 @@ def create_battalion_tools(
     async def read_directives() -> str:
         """Read objectives addressed to you from your general."""
         try:
-            return await _fetch_intel_reports(
+            return await _fetch_inbox_messages(
                 session_factory,
                 agent_id,
                 faction_id,
@@ -390,13 +390,13 @@ def create_battalion_tools(
             logger.exception("Error in read_directives: %s", e)
             return f"ERROR: {e}"
 
-    async def send_situation_report(content: str) -> str:
+    async def send_situation_report(content: str, priority: bool = False) -> str:
         """Send a sitrep up to your general."""
         try:
             superior = await _get_superior_agent_id(session_factory, agent_id)
             if not superior:
                 return "ERROR: No general found in your chain of command."
-            await _send_intel_report(
+            await _send_inbox_message(
                 session_factory,
                 current_tick_fn(),
                 faction_id,
@@ -404,6 +404,7 @@ def create_battalion_tools(
                 superior,
                 "sitrep",
                 content,
+                priority=priority,
             )
             return "Sitrep sent to your general."
         except Exception as e:

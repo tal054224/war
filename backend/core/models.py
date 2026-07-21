@@ -106,6 +106,7 @@ class IntelligenceReport(Base):
     target_agent_id = Column(String(50))
     topic = Column(String(50))
     content = Column(Text, nullable=False)
+    is_priority = Column(Boolean, nullable=False, default=False)
 
 
 class ActiveOrder(Base):
@@ -155,4 +156,3 @@ class TickSnapshot(Base):
     tick = Column(Integer, primary_key=True)
     world = Column(JSON, nullable=False)
     created_at = Column(DateTime)
-

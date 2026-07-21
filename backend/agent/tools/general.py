@@ -14,10 +14,10 @@ import logging
 from sqlalchemy import text as sql_text
 
 from agent.tools.shared import (
-    _fetch_intel_reports,
+    _fetch_inbox_messages,
     _get_general_snapshot,
     _get_superior_agent_id,
-    _send_intel_report,
+    _send_inbox_message,
 )
 
 logger = logging.getLogger(__name__)
@@ -41,7 +41,9 @@ def create_general_tools(
             logger.exception("Error in get_strategic_map: %s", e)
             return f"ERROR: {e}"
 
-    async def assign_objective(battalion_cmdr_id: str, content: str) -> str:
+    async def assign_objective(
+        battalion_cmdr_id: str, content: str, priority: bool = False
+    ) -> str:
         """Assign an objective to one of your battalion commanders."""
         try:
             async with session_factory() as session:
@@ -57,7 +59,7 @@ def create_general_tools(
             if not subordinate:
                 return f"ERROR: '{battalion_cmdr_id}' is not one of your battalion commanders."
 
-            await _send_intel_report(
+            await _send_inbox_message(
                 session_factory,
                 current_tick_fn(),
                 faction_id,
@@ -65,6 +67,7 @@ def create_general_tools(
                 battalion_cmdr_id,
                 "direct_order",
                 content,
+                priority=priority,
             )
             logger.info("General %s assigned objective to %s", agent_id, battalion_cmdr_id)
             return f"Objective assigned to {battalion_cmdr_id}."
@@ -75,7 +78,7 @@ def create_general_tools(
     async def read_directives() -> str:
         """Read directives addressed to you from the PM."""
         try:
-            return await _fetch_intel_reports(
+            return await _fetch_inbox_messages(
                 session_factory,
                 agent_id,
                 faction_id,
@@ -90,7 +93,7 @@ def create_general_tools(
     async def read_intel_reports() -> str:
         """Read all available intelligence reports."""
         try:
-            return await _fetch_intel_reports(
+            return await _fetch_inbox_messages(
                 session_factory,
                 agent_id,
                 faction_id,
@@ -101,13 +104,13 @@ def create_general_tools(
             logger.exception("Error in read_intel_reports: %s", e)
             return f"ERROR: {e}"
 
-    async def send_situation_report(content: str) -> str:
+    async def send_situation_report(content: str, priority: bool = False) -> str:
         """Send a sitrep up to the PM."""
         try:
             superior = await _get_superior_agent_id(session_factory, agent_id)
             if not superior:
                 return "ERROR: No PM found in your chain of command."
-            await _send_intel_report(
+            await _send_inbox_message(
                 session_factory,
                 current_tick_fn(),
                 faction_id,
@@ -115,6 +118,7 @@ def create_general_tools(
                 superior,
                 "sitrep",
                 content,
+                priority=priority,
             )
             return "Sitrep sent to PM."
         except Exception as e:

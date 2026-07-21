@@ -536,7 +536,7 @@ async def get_agent_intel(agent_id: str, tick: int | None = None):
         result = await session.execute(
             sql_text(f"""
                 SELECT report_id, tick_published, classification_level,
-                       sender_agent_id, target_agent_id, topic, content
+                       sender_agent_id, target_agent_id, topic, content, is_priority
                 FROM intelligence_reports
                 {clause}
                 ORDER BY tick_published DESC, report_id DESC
