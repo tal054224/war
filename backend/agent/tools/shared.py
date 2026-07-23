@@ -35,9 +35,9 @@ async def _send_inbox_message(
                 sql_text("""
                     DELETE FROM intelligence_reports
                     WHERE tick_published = :tick
-                      AND faction_id = :faction
-                      AND sender_agent_id = :sender
-                      AND target_agent_id = :target
+                      AND ((faction_id = :faction) OR (faction_id IS NULL AND :faction IS NULL))
+                      AND ((sender_agent_id = :sender) OR (sender_agent_id IS NULL AND :sender IS NULL))
+                      AND ((target_agent_id = :target) OR (target_agent_id IS NULL AND :target IS NULL))
                       AND topic = :topic
                 """),
                 {

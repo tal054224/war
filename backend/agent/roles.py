@@ -7,7 +7,12 @@ from typing import Callable
 import networkx as nx
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from agent.tools import create_battalion_tools, create_general_tools, create_pm_tools
+from agent.tools import (
+    create_battalion_tools,
+    create_general_tools,
+    create_pm_tools,
+    create_press_tools,
+)
 
 
 INTENT_INSTRUCTION = (
@@ -111,11 +116,33 @@ class BattalionRoleBehavior(RoleBehavior):
         )
 
 
+class PressRoleBehavior(RoleBehavior):
+    role = "press"
+
+    def create_tools(self, runtime: RoleRuntime) -> list:
+        return create_press_tools(
+            agent_id=runtime.agent_id,
+            faction_id=runtime.faction_id,
+            clearance_level=runtime.clearance_level,
+            current_tick_fn=runtime.current_tick_fn,
+            session_factory=runtime.session_factory,
+        )
+
+    def build_plan_context(self, agent_name: str, tick: int) -> str:
+        return (
+            f"It is tick {tick} of the war. You are {agent_name}, the press voice of your faction.\n"
+            f"Gather public facts, read enemy press as OSINT, then publish one press message.\n\n"
+            f"Start by calling get_public_situation() and read_enemy_press(), then publish_press_message()."
+            + INTENT_INSTRUCTION
+        )
+
+
 class RoleFactory:
     _behaviors: dict[str, type[RoleBehavior]] = {
         PmRoleBehavior.role: PmRoleBehavior,
         GeneralRoleBehavior.role: GeneralRoleBehavior,
         BattalionRoleBehavior.role: BattalionRoleBehavior,
+        PressRoleBehavior.role: PressRoleBehavior,
     }
 
     @classmethod
