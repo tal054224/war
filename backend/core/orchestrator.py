@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from agent.agent import WarAgent
 from agent.memory import resolve_memory_budget
+from agent.roles import RoleFactory
 from agent.tools.battalion import _get_local_map
 from agent.tools.shared import _get_general_snapshot, _get_pm_snapshot
 from core.constants import TERRAIN_DEFENSE_BONUS, UNIT_TYPE_MATCHUP
@@ -31,18 +32,6 @@ from core.constants import TERRAIN_DEFENSE_BONUS, UNIT_TYPE_MATCHUP
 logger = logging.getLogger(__name__)
 
 MAX_TICKS = int(os.getenv("MAX_TICKS", "50"))
-
-# Appended to every planning briefing so the agent emits its rationale explicitly.
-# We store this single line as the agent's 'plan' memory (see _extract_intent /
-# WarAgentMemory.store_plan) instead of scraping the whole free-form response,
-# guaranteeing the "why" is captured, concise, and separate from the mechanical
-# orders (which already live in active_orders).
-_INTENT_INSTRUCTION = (
-    "\n\nWhen you are finished, end your reply with a single line in exactly this "
-    "format:\nINTENT: <one concise sentence explaining WHY you made these decisions "
-    "this tick>"
-)
-
 
 def _extract_intent(response: str) -> str:
     """
@@ -336,39 +325,9 @@ class Orchestrator:
         return results
 
     def _build_plan_context(self, agent: WarAgent, tick: int) -> str:
-        """Role-tailored planning brief; defaults to a generic brief for new roles."""
-        if agent.role == "pm":
-            return (
-                f"It is tick {tick} of the war. You are {agent.name}, the Prime Minister.\n"
-                f"Review your intelligence and memories, then issue a strategic directive "
-                f"to your theater general.\n\n"
-                f"Start by calling read_intel_reports() to see the latest intelligence, "
-                f"then issue_directive() to your general."
-                + _INTENT_INSTRUCTION
-            )
-        if agent.role == "general":
-            return (
-                f"It is tick {tick} of the war. You are {agent.name}, theater commander.\n"
-                f"Read your directive from the PM, review the strategic map, "
-                f"then assign an objective to each of your battalion commanders and "
-                f"send a situation report back to the PM.\n\n"
-                f"Start by calling read_directives() and get_strategic_map()."
-                + _INTENT_INSTRUCTION
-            )
-        if agent.role == "battalion_cmdr":
-            return (
-                f"It is tick {tick} of the war. You are {agent.name}.\n"
-                f"Read your objective from your general, check your local tactical map "
-                f"and unit status, then issue orders to your units and send a situation "
-                f"report back to your general.\n\n"
-                f"Start by calling read_directives(), get_local_map(), and request_unit_status()."
-                + _INTENT_INSTRUCTION
-            )
-        return (
-            f"It is tick {tick} of the war. You are {agent.name} ({agent.role}).\n"
-            f"Review your latest intelligence and memories, then act for your role."
-            + _INTENT_INSTRUCTION
-        )
+        """Role-tailored planning brief from the shared role behavior contract."""
+        behavior = RoleFactory.for_role(agent.role)
+        return behavior.build_plan_context(agent.name, tick)
 
     async def _inject_memories(self, agent: WarAgent, context: str) -> str:
         """

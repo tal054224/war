@@ -17,7 +17,7 @@ from google.genai import types
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from agent.memory import WarAgentMemory
-from agent.tools import create_battalion_tools, create_general_tools, create_pm_tools
+from agent.roles import RoleFactory, RoleRuntime
 from core.cost_tracker import cost_tracker
 
 logger = logging.getLogger(__name__)
@@ -183,34 +183,19 @@ class WarAgent:
         # Load system prompt
         self._system_prompt = self._load_prompt(role, agent_id)
 
-        # Create role-specific tools
-        if role == "pm":
-            tools = create_pm_tools(
+        role_behavior = RoleFactory.for_role(role)
+        tools = role_behavior.create_tools(
+            RoleRuntime(
                 agent_id=agent_id,
-                faction_id=faction_id,
-                clearance_level=clearance_level,
-                current_tick_fn=lambda: self._current_tick,
-                session_factory=session_factory,
-            )
-        elif role == "general":
-            tools = create_general_tools(
-                agent_id=agent_id,
-                faction_id=faction_id,
-                clearance_level=clearance_level,
-                current_tick_fn=lambda: self._current_tick,
-                session_factory=session_factory,
-            )
-        elif role == "battalion_cmdr":
-            tools = create_battalion_tools(
-                agent_id=agent_id,
+                agent_name=name,
+                role=role,
                 faction_id=faction_id,
                 clearance_level=clearance_level,
                 current_tick_fn=lambda: self._current_tick,
                 session_factory=session_factory,
                 sector_graph=self._sector_graph,
             )
-        else:
-            tools = []
+        )
 
         # ADK Agent
         self._agent = Agent(
