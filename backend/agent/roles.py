@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from agent.tools import (
     create_battalion_tools,
+    create_common_people_tools,
     create_general_tools,
     create_pm_tools,
     create_press_tools,
@@ -64,7 +65,7 @@ class PmRoleBehavior(RoleBehavior):
             f"Review your intelligence and memories, then issue a strategic directive "
             f"to your theater general.\n\n"
             f"Start by calling read_intel_reports() to see the latest intelligence, "
-            f"then issue_directive() to your general."
+            f"including one-tick-delayed public mood messages, then issue_directive() to your general."
             + INTENT_INSTRUCTION
         )
 
@@ -131,8 +132,29 @@ class PressRoleBehavior(RoleBehavior):
     def build_plan_context(self, agent_name: str, tick: int) -> str:
         return (
             f"It is tick {tick} of the war. You are {agent_name}, the press voice of your faction.\n"
-            f"Gather public facts, read enemy press as OSINT, then publish one press message.\n\n"
-            f"Start by calling get_public_situation() and read_enemy_press(), then publish_press_message()."
+            f"Gather public facts, read enemy press as OSINT, read your own public mood, then publish one press message.\n\n"
+            f"Start by calling get_public_situation(), read_enemy_press(), and read_public_mood(), then publish_press_message()."
+            + INTENT_INSTRUCTION
+        )
+
+
+class CommonPeopleRoleBehavior(RoleBehavior):
+    role = "common_people"
+
+    def create_tools(self, runtime: RoleRuntime) -> list:
+        return create_common_people_tools(
+            agent_id=runtime.agent_id,
+            faction_id=runtime.faction_id,
+            clearance_level=runtime.clearance_level,
+            current_tick_fn=runtime.current_tick_fn,
+            session_factory=runtime.session_factory,
+        )
+
+    def build_plan_context(self, agent_name: str, tick: int) -> str:
+        return (
+            f"It is tick {tick} of the war. You are {agent_name}, the common-people voice of your faction.\n"
+            f"Read your faction press, read enemy press as OSINT, assess recent felt war impact, then publish one public mood signal.\n\n"
+            f"Start by calling read_faction_press(), read_enemy_press(), and get_war_impact(), then publish_public_mood()."
             + INTENT_INSTRUCTION
         )
 
@@ -143,6 +165,7 @@ class RoleFactory:
         GeneralRoleBehavior.role: GeneralRoleBehavior,
         BattalionRoleBehavior.role: BattalionRoleBehavior,
         PressRoleBehavior.role: PressRoleBehavior,
+        CommonPeopleRoleBehavior.role: CommonPeopleRoleBehavior,
     }
 
     @classmethod

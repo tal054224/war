@@ -293,3 +293,86 @@ async def test_public_press_message_is_readable_by_intel_officer_inbox_view():
     )
 
     assert "Blue public bulletin." in result
+
+
+@pytest.mark.asyncio
+async def test_read_public_mood_reads_own_people_with_one_tick_delay():
+    reports = [
+        {
+            "report_id": 1,
+            "tick_published": 2,
+            "classification_level": 1,
+            "sender_agent_id": "blue_people",
+            "topic": "public_mood",
+            "content": '{"mood_score": 20, "summary": "Cautious optimism"}',
+            "is_priority": False,
+        },
+        {
+            "report_id": 2,
+            "tick_published": 3,
+            "classification_level": 1,
+            "sender_agent_id": "blue_people",
+            "topic": "public_mood",
+            "content": '{"mood_score": -10, "summary": "Same tick"}',
+            "is_priority": False,
+        },
+        {
+            "report_id": 3,
+            "tick_published": 2,
+            "classification_level": 1,
+            "sender_agent_id": "red_people",
+            "topic": "public_mood",
+            "content": '{"mood_score": 90, "summary": "Enemy mood"}',
+            "is_priority": False,
+        },
+    ]
+
+    class Session:
+        async def execute(self, stmt, params=None):
+            sql = str(stmt).upper()
+            p = params or {}
+            if "FROM INTELLIGENCE_REPORTS" not in sql:
+                return FakeResult([])
+            visible = [
+                {
+                    "report_id": r["report_id"],
+                    "tick_published": r["tick_published"],
+                    "sender_agent_id": r["sender_agent_id"],
+                    "topic": r["topic"],
+                    "content": r["content"],
+                    "is_priority": r["is_priority"],
+                }
+                for r in reports
+                if r["classification_level"] <= p["clearance"]
+                and r["tick_published"] >= p["since_tick"]
+                and r["tick_published"] <= p["max_tick"]
+                and r["topic"] == "public_mood"
+                and r["sender_agent_id"] == p["own_people_id"]
+            ]
+            return FakeResult(visible)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+    @asynccontextmanager
+    async def factory():
+        yield Session()
+
+    by_name = {
+        t.__name__: t
+        for t in create_press_tools(
+            agent_id="blue_press",
+            faction_id="blue_team",
+            clearance_level=1,
+            current_tick_fn=lambda: 3,
+            session_factory=factory,
+        )
+    }
+
+    result = await by_name["read_public_mood"]()
+    assert "Cautious optimism" in result
+    assert "Enemy mood" not in result
+    assert "Same tick" not in result

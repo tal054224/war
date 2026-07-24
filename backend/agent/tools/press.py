@@ -22,6 +22,7 @@ def create_press_tools(
 ):
     """Create press tools bound to a press agent identity."""
     enemy_faction = "red_team" if faction_id == "blue_team" else "blue_team"
+    own_people_id = f"{faction_id.split('_')[0]}_people"
 
     async def get_public_situation() -> str:
         """Get publicly observable own-faction war facts (territory, morale, recent public combat outcomes)."""
@@ -166,4 +167,41 @@ def create_press_tools(
             logger.exception("Error in publish_press_message: %s", e)
             return f"ERROR: {e}"
 
-    return [get_public_situation, read_enemy_press, publish_press_message]
+    async def read_public_mood() -> str:
+        """Read your own public mood signal with one-tick delay."""
+        try:
+            async with session_factory() as session:
+                result = await session.execute(
+                    sql_text("""
+                        SELECT report_id, tick_published, sender_agent_id, topic, content, is_priority
+                        FROM intelligence_reports
+                        WHERE classification_level <= :clearance
+                          AND tick_published >= :since_tick
+                          AND tick_published <= :max_tick
+                          AND topic = 'public_mood'
+                          AND sender_agent_id = :own_people_id
+                        ORDER BY tick_published DESC, report_id DESC
+                    """),
+                    {
+                        "clearance": clearance_level,
+                        "since_tick": 0,
+                        "max_tick": max(0, current_tick_fn() - 1),
+                        "own_people_id": own_people_id,
+                    },
+                )
+                rows = result.mappings().all()
+
+            if not rows:
+                return "No public mood signal available."
+            return "\n\n---\n\n".join(
+                [
+                    f"[Tick {r['tick_published']}] From: {r['sender_agent_id']}"
+                    f" | Topic: {r['topic']}\n{r['content']}"
+                    for r in rows
+                ]
+            )
+        except Exception as e:
+            logger.exception("Error in read_public_mood: %s", e)
+            return f"ERROR: {e}"
+
+    return [get_public_situation, read_enemy_press, read_public_mood, publish_press_message]

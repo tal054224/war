@@ -91,6 +91,7 @@ INSERT INTO agents (agent_id, name, role, faction_id, system_prompt, clearance_l
 ('blue_pm', 'Prime Minister Winston', 'pm', 'blue_team', '', 5, NULL),
 ('blue_intel_officer', 'Chief Intel Officer Turing', 'intel_officer', 'blue_team', '', 4, NULL),
 ('blue_press', 'Blue Independent Press Desk', 'press', 'blue_team', '', 1, NULL),
+('blue_people', 'Blue Civil Public Forum', 'common_people', 'blue_team', '', 1, NULL),
 ('blue_general', 'General Eisenhower (Theater Command)', 'general', 'blue_team', '', 3, 'blue_pm'),
 ('blue_batt_north', 'Colonel Patton (North Battalion)', 'battalion_cmdr', 'blue_team', '', 2, 'blue_general'),
 ('blue_batt_south', 'Colonel Montgomery (South Battalion)', 'battalion_cmdr', 'blue_team', '', 2, 'blue_general'),
@@ -99,6 +100,7 @@ INSERT INTO agents (agent_id, name, role, faction_id, system_prompt, clearance_l
 ('red_pm', 'Chancellor Sophia', 'pm', 'red_team', '', 5, NULL),
 ('red_intel_officer', 'Chief Intel Officer Sorge', 'intel_officer', 'red_team', '', 4, NULL),
 ('red_press', 'Red State Press Bureau', 'press', 'red_team', '', 1, NULL),
+('red_people', 'Red Civil Public Forum', 'common_people', 'red_team', '', 1, NULL),
 ('red_general', 'General Zhukov (Theater Command)', 'general', 'red_team', '', 3, 'red_pm'),
 ('red_batt_north', 'Colonel Guderian (North Battalion)', 'battalion_cmdr', 'red_team', '', 2, 'red_general'),
 ('red_batt_south', 'Colonel Rommel (South Battalion)', 'battalion_cmdr', 'red_team', '', 2, 'red_general');

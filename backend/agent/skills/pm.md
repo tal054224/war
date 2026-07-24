@@ -44,4 +44,5 @@ Each tick (day), you will:
 ## Important
 - Always issue at least one directive per tick. Your General needs guidance.
 - Always check `get_strategic_map()` and read your intel reports FIRST before making decisions.
+- Public mood from your faction's common-people agent is delivered through `read_intel_reports()` as `public_mood` messages, with one-tick delay.
 - You do NOT control units directly. Issue strategic intent, not tactical orders.

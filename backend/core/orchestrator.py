@@ -16,6 +16,7 @@ import asyncio
 import json
 import logging
 import os
+from collections import OrderedDict
 from datetime import datetime, timezone
 
 import networkx as nx
@@ -424,7 +425,7 @@ class Orchestrator:
         - Defend: Apply defensive stance
         - Retreat: Move toward capital
         """
-        results = {"movements": [], "combats": [], "sector_changes": []}
+        results = {"movements": [], "combats": [], "sector_changes": [], "morale_updates": []}
 
         async with self._session_factory() as session:
             # Get all ready orders
@@ -536,8 +537,100 @@ class Orchestrator:
 
         # Check for sector control changes
         results["sector_changes"] = await self._update_sector_control(tick)
+        results["morale_updates"] = await self._apply_public_mood_feedback(tick)
 
         return results
+
+    async def _apply_public_mood_feedback(self, tick: int) -> list[dict]:
+        """
+        Apply same-tick public mood signals to faction morale.
+
+        The mood signal is published by each common-people agent during plan and
+        mapped to a bounded morale delta in resolve:
+          delta = round(mood_score / 20), clamped to [-5, +5]
+          new_morale = clamp(old + delta, 0..100)
+        """
+        async with self._session_factory() as session:
+            result = await session.execute(
+                sql_text("""
+                    SELECT sender_agent_id, faction_id, content
+                    FROM intelligence_reports
+                    WHERE topic = 'public_mood'
+                      AND tick_published = :tick
+                    ORDER BY report_id ASC
+                """),
+                {"tick": tick},
+            )
+            reports = result.mappings().all()
+
+            latest_by_faction: OrderedDict[str, dict] = OrderedDict()
+            for report in reports:
+                faction = report.get("faction_id")
+                if faction:
+                    latest_by_faction[faction] = report
+
+            updates: list[dict] = []
+            for faction, report in latest_by_faction.items():
+                content = report.get("content")
+                mood_score = 0
+                if isinstance(content, str):
+                    try:
+                        payload = json.loads(content)
+                    except json.JSONDecodeError:
+                        payload = {}
+                elif isinstance(content, dict):
+                    payload = content
+                else:
+                    payload = {}
+
+                raw_score = payload.get("mood_score")
+                if isinstance(raw_score, int | float):
+                    mood_score = int(raw_score)
+                mood_score = max(-100, min(100, mood_score))
+                delta = max(-5, min(5, round(mood_score / 20)))
+
+                before_result = await session.execute(
+                    sql_text("SELECT national_morale FROM factions WHERE faction_id = :faction"),
+                    {"faction": faction},
+                )
+                before = before_result.scalar_one_or_none()
+                if before is None:
+                    continue
+                new_morale = max(0, min(100, int(before) + int(delta)))
+                await session.execute(
+                    sql_text("""
+                        UPDATE factions
+                        SET national_morale = :new_morale
+                        WHERE faction_id = :faction
+                    """),
+                    {
+                        "faction": faction,
+                        "before": int(before),
+                        "new_morale": int(new_morale),
+                    },
+                )
+                updates.append(
+                    {
+                        "sender_agent_id": report.get("sender_agent_id"),
+                        "faction_id": faction,
+                        "mood_score": mood_score,
+                        "delta": int(delta),
+                        "morale_before": int(before),
+                        "morale_after": int(new_morale),
+                    }
+                )
+
+            await session.commit()
+
+        for update in updates:
+            await self._log_tick(
+                tick,
+                "resolve",
+                update["sender_agent_id"],
+                "public_mood_morale_applied",
+                update,
+            )
+        return updates
 
     async def _resolve_combat(self, session: AsyncSession, sector: dict, tick: int) -> dict:
         """
