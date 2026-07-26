@@ -9,9 +9,11 @@ from agent.agent import WarAgent
         ("blue_general", "general", "IDF doctrine"),
         ("blue_batt_north", "battalion_cmdr", "IDF doctrine"),
         ("blue_batt_south", "battalion_cmdr", "IDF doctrine"),
+        ("blue_intel_officer", "intel_officer", "IDF doctrine"),
         ("red_general", "general", "Hamas doctrine"),
         ("red_batt_north", "battalion_cmdr", "Hamas doctrine"),
         ("red_batt_south", "battalion_cmdr", "Hamas doctrine"),
+        ("red_intel_officer", "intel_officer", "Hamas doctrine"),
     ],
 )
 def test_load_prompt_layers_expected_persona_for_ground_command(agent_id, role, must_include):

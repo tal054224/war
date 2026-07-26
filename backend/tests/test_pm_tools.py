@@ -10,7 +10,7 @@ chain of command rather than trusting whatever id the model emits.
 import pytest
 
 from agent.tools.pm import create_pm_tools
-from tests.conftest import make_session_factory
+from tests.conftest import FakeResult, make_session_factory
 
 
 def _pm_tools(factory):
@@ -66,3 +66,73 @@ async def test_request_situation_report_rejects_a_non_subordinate_target():
     result = await request_situation_report("red_general")
 
     assert result.startswith("ERROR")
+
+
+class _FixedRng:
+    def __init__(self, values: list[float]):
+        self._values = values
+        self._i = 0
+
+    def random(self) -> float:
+        if self._i >= len(self._values):
+            return 0.0
+        v = self._values[self._i]
+        self._i += 1
+        return v
+
+
+@pytest.mark.asyncio
+async def test_consult_intel_returns_same_tick_assessment():
+    class Session:
+        async def execute(self, stmt, params=None):
+            sql = str(stmt).upper()
+            if "ROLE = 'INTEL_OFFICER'" in sql:
+                return FakeResult([{"agent_id": "blue_intel_officer"}])
+            if "COUNT(*) AS C" in sql and "FROM ACTIVE_ORDERS" in sql:
+                return FakeResult([{"c": 1}])
+            if "FROM ACTIVE_ORDERS" in sql:
+                return FakeResult([{"action_type": "attack", "target_sector_id": "no_mans_land_north"}])
+            if "AVG(COMBAT_EFFECTIVENESS)" in sql:
+                return FakeResult([{"a": 72.0}])
+            if "COUNT(*) AS C" in sql and "FROM UNITS" in sql and "COMBAT_EFFECTIVENESS > 0" in sql:
+                return FakeResult([{"c": 5}])
+            if "COUNT(*) AS C FROM SECTORS" in sql:
+                return FakeResult([{"c": 8}])
+            if "COUNT(*) AS C" in sql and "FROM INTELLIGENCE_REPORTS" in sql:
+                return FakeResult([{"c": 4}])
+            if "TOPIC = 'PRESS_MESSAGE'" in sql:
+                return FakeResult([{"content": "Enemy press frames this as defensive."}])
+            return FakeResult([])
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        def begin(self):
+            return self
+
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def factory():
+        yield Session()
+
+    tools = {
+        t.__name__: t
+        for t in create_pm_tools(
+            agent_id="blue_pm",
+            faction_id="blue_team",
+            clearance_level=5,
+            current_tick_fn=lambda: 9,
+            session_factory=factory,
+            intel_rng=_FixedRng([0.1, 0.9, 0.9, 0.9, 0.5, 0.2, 0.9]),
+        )
+    }
+
+    result = await tools["consult_intel"]("Where is enemy pressure highest right now?")
+
+    assert "[CONSULT consultant=blue_intel_officer]" in result
+    assert "question=Where is enemy pressure highest right now?" in result
+    assert "answer=[Intel consult by blue_intel_officer]" in result

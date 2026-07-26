@@ -24,6 +24,7 @@ async def test_phase_plan_runs_every_loaded_agent_once_per_tick():
         "blue_pm": _StubAgent("blue_pm", "pm", "Blue PM"),
         "blue_general": _StubAgent("blue_general", "general", "Blue General"),
         "blue_batt_north": _StubAgent("blue_batt_north", "battalion_cmdr", "Blue North"),
+        "blue_intel_officer": _StubAgent("blue_intel_officer", "intel_officer", "Blue Intel"),
         "blue_press": _StubAgent("blue_press", "press", "Blue Press"),
         "red_press": _StubAgent("red_press", "press", "Red Press"),
     }
@@ -50,9 +51,11 @@ def test_build_plan_context_is_role_specific_for_supported_roles():
     batt_context = orch._build_plan_context(_StubAgent("blue_batt_north", "battalion_cmdr", "Blue North"), 2)
     press_context = orch._build_plan_context(_StubAgent("blue_press", "press", "Blue Press"), 2)
     people_context = orch._build_plan_context(_StubAgent("blue_people", "common_people", "Blue People"), 2)
+    intel_context = orch._build_plan_context(_StubAgent("blue_intel_officer", "intel_officer", "Blue Intel"), 2)
 
     assert "Prime Minister" in pm_context
     assert "theater commander" in general_context
     assert "local tactical map" in batt_context
     assert "press voice" in press_context
     assert "public mood" in people_context
+    assert "intelligence officer" in intel_context

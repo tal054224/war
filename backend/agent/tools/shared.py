@@ -6,6 +6,8 @@ faction-wide strategic snapshot (used by both PM and General) in one place so
 each role's tool module only contains what's unique to that role.
 """
 
+from collections.abc import Awaitable, Callable
+
 from sqlalchemy import text as sql_text
 
 
@@ -150,6 +152,27 @@ async def _fetch_intel_reports(
         since_tick=since_tick,
         filter_target=filter_target,
         max_tick=max_tick,
+    )
+
+
+async def _consult_subagent(
+    consultant_id: str,
+    question: str,
+    resolver: Callable[[str], Awaitable[str]],
+) -> str:
+    """
+    Generic synchronous consult seam.
+
+    Callers provide the consultant identity and a resolver that produces the
+    answer now (same tick), then receive a normalized consult envelope.
+    """
+    answer = await resolver(question)
+    return "\n".join(
+        [
+            f"[CONSULT consultant={consultant_id}]",
+            f"question={question}",
+            f"answer={answer}",
+        ]
     )
 
 

@@ -11,6 +11,7 @@ from agent.tools import (
     create_battalion_tools,
     create_common_people_tools,
     create_general_tools,
+    create_intel_officer_tools,
     create_pm_tools,
     create_press_tools,
 )
@@ -117,6 +118,29 @@ class BattalionRoleBehavior(RoleBehavior):
         )
 
 
+class IntelOfficerRoleBehavior(RoleBehavior):
+    role = "intel_officer"
+
+    def create_tools(self, runtime: RoleRuntime) -> list:
+        return create_intel_officer_tools(
+            agent_id=runtime.agent_id,
+            faction_id=runtime.faction_id,
+            clearance_level=runtime.clearance_level,
+            current_tick_fn=runtime.current_tick_fn,
+            session_factory=runtime.session_factory,
+        )
+
+    def build_plan_context(self, agent_name: str, tick: int) -> str:
+        return (
+            f"It is tick {tick} of the war. You are {agent_name}, the intelligence officer.\n"
+            f"Collect one actionable intelligence assessment using randomized collection and "
+            f"cross-reference it against own internal state and enemy press OSINT. Then push "
+            f"the finding to your commander inbox.\n\n"
+            f"Start by calling collect_intelligence(), then push_intel()."
+            + INTENT_INSTRUCTION
+        )
+
+
 class PressRoleBehavior(RoleBehavior):
     role = "press"
 
@@ -164,6 +188,7 @@ class RoleFactory:
         PmRoleBehavior.role: PmRoleBehavior,
         GeneralRoleBehavior.role: GeneralRoleBehavior,
         BattalionRoleBehavior.role: BattalionRoleBehavior,
+        IntelOfficerRoleBehavior.role: IntelOfficerRoleBehavior,
         PressRoleBehavior.role: PressRoleBehavior,
         CommonPeopleRoleBehavior.role: CommonPeopleRoleBehavior,
     }

@@ -4,6 +4,7 @@ PM-specific tools.
 PM Tools:
   - issue_directive: Send strategic orders to the theater general
   - read_intel_reports: Read available intelligence reports
+  - consult_intel: Same-tick pull consultation with the intel officer
   - request_situation_report: Request a sitrep from a general
   - get_strategic_map: Faction-wide raw stats (territory %, morale, resources, readiness)
 """
@@ -16,12 +17,13 @@ from agent.tools.shared import (
     _get_subordinates,
     _send_inbox_message,
 )
+from agent.tools.intel_officer import consult_intel as consult_intel_assessment
 
 logger = logging.getLogger(__name__)
 
 
 def create_pm_tools(
-    agent_id, faction_id, clearance_level, current_tick_fn, session_factory
+    agent_id, faction_id, clearance_level, current_tick_fn, session_factory, intel_rng=None
 ):
     """Create PM-specific tools bound to an agent's identity."""
 
@@ -103,6 +105,20 @@ def create_pm_tools(
             logger.exception("Error in request_situation_report: %s", e)
             return f"ERROR: {e}"
 
+    async def consult_intel(question: str) -> str:
+        """Consult your faction intel officer synchronously and get a same-tick assessment."""
+        try:
+            return await consult_intel_assessment(
+                session_factory=session_factory,
+                faction_id=faction_id,
+                current_tick=current_tick_fn(),
+                question=question,
+                rng=intel_rng,
+            )
+        except Exception as e:
+            logger.exception("Error in consult_intel: %s", e)
+            return f"ERROR: {e}"
+
     async def get_strategic_map() -> str:
         """Get the faction-wide strategic picture: territory control %, morale/resources, overall readiness, and your general roster."""
         try:
@@ -111,4 +127,10 @@ def create_pm_tools(
             logger.exception("Error in get_strategic_map: %s", e)
             return f"ERROR: {e}"
 
-    return [issue_directive, read_intel_reports, request_situation_report, get_strategic_map]
+    return [
+        issue_directive,
+        read_intel_reports,
+        consult_intel,
+        request_situation_report,
+        get_strategic_map,
+    ]

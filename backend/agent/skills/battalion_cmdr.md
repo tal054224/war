@@ -37,11 +37,12 @@ Each tick (day), you will:
   'attack', 'defend', 'retreat'
 - `request_unit_status()` — Get the current status of all your units
 - `read_directives()` — Read your objective and messages from your General
+- `consult_intel(question)` — Pull a same-tick assessment from your intel officer
 - `send_situation_report(content)` — Report your front's status back to your General
 
 ## Tool Call Contract (Strict)
 - Call tools using the exact function names listed above, with no prefix and no namespace.
-- Valid examples: `get_local_map`, `request_unit_status`, `read_directives`, `issue_order`, `send_situation_report`.
+- Valid examples: `get_local_map`, `request_unit_status`, `read_directives`, `consult_intel`, `issue_order`, `send_situation_report`.
 - Invalid examples: `default_api.get_local_map`, `tools.issue_order`, `api.read_directives`.
 - Do not invent new tool names or aliases.
 - When calling a tool, output only the tool call with valid arguments. Do not wrap it in code fences.

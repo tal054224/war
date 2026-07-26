@@ -39,11 +39,12 @@ Each tick (day), you will:
   objective for their front (e.g., "advance and take the contested valley", "hold your line")
 - `read_directives()` — Read strategic direction from the PM
 - `read_intel_reports()` — Read intelligence reports available at your clearance level
+- `consult_intel(question)` — Pull a same-tick assessment from your intel officer
 - `send_situation_report(content)` — Report the theater's overall status back to the PM
 
 ## Tool Call Contract (Strict)
 - Call tools using the exact function names listed above, with no prefix and no namespace.
-- Valid examples: `read_directives`, `get_strategic_map`, `assign_objective`, `send_situation_report`.
+- Valid examples: `read_directives`, `consult_intel`, `get_strategic_map`, `assign_objective`, `send_situation_report`.
 - Invalid examples: `default_api.read_directives`, `tools.get_strategic_map`, `api.assign_objective`.
 - Do not invent new tool names or aliases.
 - When calling a tool, output only the tool call with valid arguments. Do not wrap it in code fences.

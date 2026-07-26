@@ -22,11 +22,12 @@ Each tick (day), you will:
 - `get_strategic_map()` — Faction-wide raw theater stats: territory control %, morale, resources, total active units and overall readiness (no per-battalion breakdown — command through your General)
 - `issue_directive(target_general_id, content)` — Send a strategic directive to one of your generals (target_general_id must be an id from YOUR GENERALS)
 - `read_intel_reports()` — Read all intelligence reports available at your clearance level
+- `consult_intel(question)` — Pull a same-tick assessment from your intel officer for time-critical questions
 - `request_situation_report(general_id)` — Request an update from one of your generals (by id)
 
 ## Tool Call Contract (Strict)
 - Call tools using the exact function names listed above, with no prefix and no namespace.
-- Valid examples: `read_intel_reports`, `get_strategic_map`, `issue_directive`, `request_situation_report`.
+- Valid examples: `read_intel_reports`, `consult_intel`, `get_strategic_map`, `issue_directive`, `request_situation_report`.
 - Invalid examples: `default_api.read_intel_reports`, `tools.issue_directive`, `api.get_strategic_map`.
 - Do not invent new tool names or aliases.
 - When calling a tool, output only the tool call with valid arguments. Do not wrap it in code fences.

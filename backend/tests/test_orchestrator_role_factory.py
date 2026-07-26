@@ -29,7 +29,7 @@ async def test_initialize_fails_fast_when_agent_role_has_no_registered_behavior(
                 return _Result([{
                     "agent_id": "blue_x",
                     "name": "Blue X",
-                    "role": "intel_officer",
+                    "role": "mystery_role",
                     "faction_id": "blue_team",
                     "clearance_level": 3,
                     "memory_budget_chars": None,

@@ -6,6 +6,7 @@ General (theater) Tools — no direct unit control:
   - assign_objective: Task a battalion commander with an objective
   - read_directives: Read directives from the PM
   - read_intel_reports: Read available intelligence reports
+  - consult_intel: Same-tick pull consultation with the intel officer
   - send_situation_report: Send a sitrep up to the PM
 """
 
@@ -19,12 +20,13 @@ from agent.tools.shared import (
     _get_superior_agent_id,
     _send_inbox_message,
 )
+from agent.tools.intel_officer import consult_intel as consult_intel_assessment
 
 logger = logging.getLogger(__name__)
 
 
 def create_general_tools(
-    agent_id, faction_id, clearance_level, current_tick_fn, session_factory
+    agent_id, faction_id, clearance_level, current_tick_fn, session_factory, intel_rng=None
 ):
     """
     Create theater-General-specific tools bound to an agent's identity.
@@ -127,10 +129,25 @@ def create_general_tools(
             logger.exception("Error in send_situation_report: %s", e)
             return f"ERROR: {e}"
 
+    async def consult_intel(question: str) -> str:
+        """Consult your faction intel officer synchronously and get a same-tick assessment."""
+        try:
+            return await consult_intel_assessment(
+                session_factory=session_factory,
+                faction_id=faction_id,
+                current_tick=current_tick_fn(),
+                question=question,
+                rng=intel_rng,
+            )
+        except Exception as e:
+            logger.exception("Error in consult_intel: %s", e)
+            return f"ERROR: {e}"
+
     return [
         get_strategic_map,
         assign_objective,
         read_directives,
         read_intel_reports,
+        consult_intel,
         send_situation_report,
     ]

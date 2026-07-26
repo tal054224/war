@@ -6,6 +6,7 @@ Battalion Commander Tools — tactical, local:
   - request_unit_status: Get status of commanded units
   - get_local_map: Own units + one-hop neighboring sectors, with direction/distance
   - read_directives: Read objectives from the general
+  - consult_intel: Same-tick pull consultation with the intel officer
   - send_situation_report: Send a sitrep up to the general
 """
 
@@ -20,6 +21,7 @@ from agent.tools.shared import (
     _get_superior_agent_id,
     _send_inbox_message,
 )
+from agent.tools.intel_officer import consult_intel as consult_intel_assessment
 from core.constants import TERRAIN_DEFENSE_BONUS
 
 logger = logging.getLogger(__name__)
@@ -210,7 +212,7 @@ async def _get_local_map(
 
 def create_battalion_tools(
     agent_id, faction_id, clearance_level, current_tick_fn, session_factory,
-    sector_graph: nx.Graph | None = None,
+    sector_graph: nx.Graph | None = None, intel_rng=None,
 ):
     """Create battalion-commander-specific tactical tools bound to an agent's identity."""
     _sector_graph = sector_graph if sector_graph is not None else nx.Graph()
@@ -412,10 +414,25 @@ def create_battalion_tools(
             logger.exception("Error in send_situation_report: %s", e)
             return f"ERROR: {e}"
 
+    async def consult_intel(question: str) -> str:
+        """Consult your faction intel officer synchronously and get a same-tick assessment."""
+        try:
+            return await consult_intel_assessment(
+                session_factory=session_factory,
+                faction_id=faction_id,
+                current_tick=current_tick_fn(),
+                question=question,
+                rng=intel_rng,
+            )
+        except Exception as e:
+            logger.exception("Error in consult_intel: %s", e)
+            return f"ERROR: {e}"
+
     return [
         issue_order,
         request_unit_status,
         get_local_map,
         read_directives,
+        consult_intel,
         send_situation_report,
     ]
