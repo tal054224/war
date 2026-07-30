@@ -27,12 +27,26 @@ from agent.agent import WarAgent
 from agent.memory import resolve_memory_budget
 from agent.roles import RoleFactory
 from agent.tools.battalion import _get_local_map
-from agent.tools.shared import _get_general_snapshot, _get_pm_snapshot
+from agent.tools.shared import _get_general_snapshot, _get_pm_snapshot, _send_inbox_message
 from core.constants import TERRAIN_DEFENSE_BONUS, UNIT_TYPE_MATCHUP
 
 logger = logging.getLogger(__name__)
 
 MAX_TICKS = int(os.getenv("MAX_TICKS", "50"))
+MAX_DIPLOMACY_ROUNDS = int(os.getenv("MAX_DIPLOMACY_ROUNDS", "5"))
+
+
+def _extract_agreement(response: str) -> str | None:
+    """
+    Pull the 'AGREEMENT: ...' line from a diplomacy response, if present.
+
+    Returns the agreement text (everything after 'AGREEMENT:'), or None if not found.
+    """
+    for line in response.splitlines():
+        stripped = line.strip()
+        if stripped.upper().startswith("AGREEMENT:"):
+            return stripped[len("AGREEMENT:"):].strip()
+    return None
 
 def _extract_intent(response: str) -> str:
     """
@@ -70,6 +84,8 @@ class Orchestrator:
         # Nodes carry: name, terrain_type, pos_x, pos_y, strategic_value
         # Edges carry: travel_time_ticks
         self._sector_graph: nx.Graph = nx.Graph()
+        # Per-instance round cap; override in tests for determinism.
+        self._max_diplomacy_rounds: int = MAX_DIPLOMACY_ROUNDS
 
     async def initialize(self) -> None:
         """Load all agents and the static sector graph from the DB."""
@@ -155,6 +171,11 @@ class Orchestrator:
         logger.info("--- Phase 2: PLAN ---")
         plan_results = await self._phase_plan(tick)
         summary["phases"]["plan"] = plan_results
+
+        # Phase 2.5: Diplomacy — bounded PM↔PM conversations for accepted talks
+        logger.info("--- Phase 2.5: DIPLOMACY ---")
+        diplomacy_results = await self._phase_diplomacy(tick)
+        summary["phases"]["diplomacy"] = diplomacy_results
 
         # Phase 3: Commit
         logger.info("--- Phase 3: COMMIT ---")
@@ -329,6 +350,244 @@ class Orchestrator:
         """Role-tailored planning brief from the shared role behavior contract."""
         behavior = RoleFactory.for_role(agent.role)
         return behavior.build_plan_context(agent.name, tick)
+
+    # ------------------------------------------------------------------
+    # Diplomacy phase
+    # ------------------------------------------------------------------
+
+    async def _phase_diplomacy(self, tick: int) -> dict:
+        """
+        Detect accepted talk requests and run bounded PM↔PM conversations.
+
+        Queries intelligence_reports for talk_accepted messages at this tick.
+        For each accepted pair, runs a self-contained alternating exchange that
+        completes within this tick (not subject to one-hop-per-tick rule).
+        Emits diplomacy_accepted, diplomacy_turn, diplomacy_agreement (if reached),
+        and diplomacy_session_complete events for every session.
+        """
+        accepted_talks = await self._find_accepted_talks(tick)
+        results: dict[str, str] = {}
+
+        for item in accepted_talks:
+            acceptor_id: str = item["acceptor_id"]
+            requester_id: str = item["requester_id"]
+            opening_message: str = item["opening_message"]
+
+            await self._log_tick(tick, "diplomacy", acceptor_id, "diplomacy_accepted", {
+                "acceptor_id": acceptor_id,
+                "requester_id": requester_id,
+            })
+
+            outcome = await self._run_diplomacy_session(
+                tick, requester_id, acceptor_id, opening_message
+            )
+            results[f"{requester_id}↔{acceptor_id}"] = outcome
+
+        return results
+
+    async def _find_accepted_talks(self, tick: int) -> list[dict]:
+        """
+        Return accepted talk pairs for this tick, each with their opening message.
+
+        Each entry: {acceptor_id, requester_id, opening_message}.
+        """
+        async with self._session_factory() as session:
+            result = await session.execute(
+                sql_text("""
+                    SELECT sender_agent_id, target_agent_id
+                    FROM intelligence_reports
+                    WHERE topic = 'talk_accepted' AND tick_published = :tick
+                """),
+                {"tick": tick},
+            )
+            accepted_rows = result.mappings().all()
+
+        items: list[dict] = []
+        for row in accepted_rows:
+            acceptor_id = row["sender_agent_id"]
+            requester_id = row["target_agent_id"]
+            # Retrieve the most recent talk_request from requester to this acceptor
+            async with self._session_factory() as session:
+                result = await session.execute(
+                    sql_text("""
+                        SELECT content
+                        FROM intelligence_reports
+                        WHERE topic = 'talk_request'
+                          AND sender_agent_id = :requester
+                          AND target_agent_id = :acceptor
+                        ORDER BY tick_published DESC
+                        LIMIT 1
+                    """),
+                    {"requester": requester_id, "acceptor": acceptor_id},
+                )
+                req_row = result.mappings().first()
+            opening_message = req_row["content"] if req_row else "(no opening message)"
+            items.append({
+                "acceptor_id": acceptor_id,
+                "requester_id": requester_id,
+                "opening_message": opening_message,
+            })
+
+        return items
+
+    def _build_diplomacy_context(
+        self,
+        current_speaker_id: str,
+        other_id: str,
+        transcript: list[str],
+        round_num: int,
+        max_rounds: int,
+    ) -> str:
+        """
+        Build the prompt context for a single diplomacy turn.
+
+        The agent sees the full transcript so far and knows how many rounds remain.
+        To reach a non-binding agreement, emit a line starting with 'AGREEMENT:'.
+        To end talks without agreement, emit 'END_TALKS'.
+        """
+        transcript_text = "\n".join(transcript)
+        remaining = max_rounds - round_num
+        return (
+            f"=== DIPLOMATIC TALKS (round {round_num + 1}/{max_rounds}) ===\n"
+            f"You are {current_speaker_id}, negotiating with {other_id}.\n\n"
+            f"TRANSCRIPT SO FAR:\n{transcript_text}\n\n"
+            f"Rounds remaining: {remaining}\n\n"
+            "Respond to continue the negotiation. "
+            "If you reach a non-binding agreement, start your response with 'AGREEMENT: <text>'. "
+            "To end talks without agreement, write 'END_TALKS' anywhere in your response. "
+            "Agreements are purely narrative — either side may honor or betray them later."
+        )
+
+    async def _run_diplomacy_session(
+        self,
+        tick: int,
+        requester_id: str,
+        acceptor_id: str,
+        opening_message: str,
+    ) -> str:
+        """
+        Run a bounded alternating PM↔PM exchange, completing within this tick.
+
+        The acceptor speaks first (they just agreed); then speakers alternate.
+        Stops after _max_diplomacy_rounds rounds, on END_TALKS, or on AGREEMENT:.
+        """
+        pm_requester = self._agents.get(requester_id)
+        pm_acceptor = self._agents.get(acceptor_id)
+
+        if pm_requester is None or pm_acceptor is None:
+            logger.warning(
+                "Diplomacy session skipped: agent not loaded (%s or %s)",
+                requester_id, acceptor_id,
+            )
+            return "skipped"
+
+        transcript: list[str] = [f"{requester_id}: {opening_message}"]
+        # Acceptor speaks first (index 0), then requester (index 1), alternating
+        speakers = [pm_acceptor, pm_requester]
+        agreement_text: str | None = None
+
+        for round_num in range(self._max_diplomacy_rounds):
+            current = speakers[round_num % 2]
+            other_id = requester_id if current is pm_acceptor else acceptor_id
+            context = self._build_diplomacy_context(
+                current.agent_id, other_id, transcript, round_num, self._max_diplomacy_rounds
+            )
+
+            try:
+                response = await current.run(context)
+            except Exception as e:
+                logger.exception(
+                    "Diplomacy agent %s failed at round %d", current.agent_id, round_num
+                )
+                response = f"[error: {e}]"
+
+            transcript.append(f"{current.agent_id}: {response}")
+
+            await self._log_tick(tick, "diplomacy", current.agent_id, "diplomacy_turn", {
+                "round": round_num,
+                "requester_id": requester_id,
+                "acceptor_id": acceptor_id,
+                "response": response[:500],
+            })
+
+            agreement_text = _extract_agreement(response)
+            if agreement_text:
+                await self._record_diplomatic_agreement(
+                    tick, requester_id, acceptor_id, agreement_text, transcript
+                )
+                break
+
+            if "END_TALKS" in response.upper():
+                break
+
+        await self._log_tick(tick, "diplomacy", None, "diplomacy_session_complete", {
+            "requester_id": requester_id,
+            "acceptor_id": acceptor_id,
+            "rounds": len(transcript) - 1,
+            "agreement": agreement_text,
+        })
+
+        return "completed"
+
+    async def _record_diplomatic_agreement(
+        self,
+        tick: int,
+        requester_id: str,
+        acceptor_id: str,
+        agreement_text: str,
+        transcript: list[str],
+    ) -> None:
+        """
+        Record a diplomatic agreement as:
+        1. A diplomacy_agreement event in the event stream (tick_log).
+        2. Inbox messages to both PMs so they remember the agreement.
+        3. A plan memory stored on each PM agent so future turns can recall it.
+
+        Agreements are purely narrative — no engine enforcement.
+        """
+        full_transcript = "\n".join(transcript)
+        agreement_content = (
+            f"DIPLOMATIC AGREEMENT (tick {tick})\n"
+            f"Parties: {requester_id} ↔ {acceptor_id}\n"
+            f"Terms: {agreement_text}\n\n"
+            f"TRANSCRIPT:\n{full_transcript}"
+        )
+
+        await self._log_tick(tick, "diplomacy", None, "diplomacy_agreement", {
+            "tick": tick,
+            "requester_id": requester_id,
+            "acceptor_id": acceptor_id,
+            "text": agreement_text,
+        })
+
+        # Deliver the agreement to both PMs' inboxes so they can reference it
+        for recipient_id in [requester_id, acceptor_id]:
+            await _send_inbox_message(
+                self._session_factory,
+                tick,
+                None,  # cross-faction
+                None,  # system-generated
+                recipient_id,
+                "agreement",
+                agreement_content,
+                clearance=5,
+                priority=False,
+            )
+
+        # Store as a plan memory on each PM agent so it persists across ticks
+        for agent_id in [requester_id, acceptor_id]:
+            agent = self._agents.get(agent_id)
+            if agent is not None:
+                try:
+                    await agent.memory.store_plan(
+                        f"Diplomatic agreement at tick {tick} with counterpart: {agreement_text}"
+                    )
+                except Exception:
+                    logger.exception("Failed to store agreement memory for %s", agent_id)
+
+    # ------------------------------------------------------------------
+    # End of diplomacy phase
+    # ------------------------------------------------------------------
 
     async def _inject_memories(self, agent: WarAgent, context: str) -> str:
         """

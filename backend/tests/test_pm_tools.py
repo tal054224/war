@@ -136,3 +136,66 @@ async def test_consult_intel_returns_same_tick_assessment():
     assert "[CONSULT consultant=blue_intel_officer]" in result
     assert "question=Where is enemy pressure highest right now?" in result
     assert "answer=[Intel consult by blue_intel_officer]" in result
+
+
+# ---------------------------------------------------------------------------
+# Diplomacy tools
+# ---------------------------------------------------------------------------
+
+def _pm_tools_with_rows(rows_by_keyword, agent_id="blue_pm", faction_id="blue_team"):
+    factory = make_session_factory(rows_by_keyword)
+    tools = create_pm_tools(
+        agent_id=agent_id,
+        faction_id=faction_id,
+        clearance_level=5,
+        current_tick_fn=lambda: 3,
+        session_factory=factory,
+    )
+    return {t.__name__: t for t in tools}
+
+
+@pytest.mark.asyncio
+async def test_request_talks_sends_talk_request_to_enemy_pm():
+    """request_talks should post a talk_request to the enemy PM's inbox."""
+    tools = _pm_tools_with_rows({
+        "role = 'pm' AND faction_id": [{"agent_id": "red_pm"}],
+    })
+
+    result = await tools["request_talks"]("Let us negotiate a ceasefire.")
+
+    assert "red_pm" in result
+    assert "request" in result.lower()
+
+
+@pytest.mark.asyncio
+async def test_request_talks_returns_error_when_no_enemy_pm_found():
+    """request_talks should return an error if no enemy PM exists in the DB."""
+    tools = _pm_tools_with_rows({
+        "role = 'pm' AND faction_id": [],
+    })
+
+    result = await tools["request_talks"]("Let us negotiate.")
+
+    assert result.startswith("ERROR")
+
+
+@pytest.mark.asyncio
+async def test_accept_talks_posts_acceptance_to_requesting_pm():
+    """accept_talks should post a talk_accepted message to the requester's inbox."""
+    tools = _pm_tools_with_rows({})
+
+    result = await tools["accept_talks"]("blue_pm")
+
+    assert "accepted" in result.lower()
+    assert "blue_pm" in result
+
+
+@pytest.mark.asyncio
+async def test_decline_talks_posts_decline_to_requesting_pm():
+    """decline_talks should post a talk_declined message to the requester's inbox."""
+    tools = _pm_tools_with_rows({})
+
+    result = await tools["decline_talks"]("blue_pm")
+
+    assert "declined" in result.lower()
+    assert "blue_pm" in result

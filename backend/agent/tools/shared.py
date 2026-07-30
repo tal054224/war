@@ -183,6 +183,20 @@ async def _get_superior_agent_id(session_factory, agent_id) -> str | None:
         return result.scalar_one_or_none()
 
 
+async def _get_enemy_pm_id(session_factory, own_faction_id: str) -> str | None:
+    """Return the agent_id of the enemy faction's PM, or None if not found."""
+    async with session_factory() as session:
+        result = await session.execute(
+            sql_text(
+                "SELECT agent_id FROM agents"
+                " WHERE role = 'pm' AND faction_id != :faction"
+                " LIMIT 1"
+            ),
+            {"faction": own_faction_id},
+        )
+        return result.scalar_one_or_none()
+
+
 async def _get_subordinates(session_factory, superior_agent_id, role: str | None = None):
     """
     Resolve the agents directly commanded by ``superior_agent_id`` (downward

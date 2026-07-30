@@ -7,12 +7,16 @@ PM Tools:
   - consult_intel: Same-tick pull consultation with the intel officer
   - request_situation_report: Request a sitrep from a general
   - get_strategic_map: Faction-wide raw stats (territory %, morale, resources, readiness)
+  - request_talks: Request diplomatic talks with the enemy PM (posts talk_request to their inbox)
+  - accept_talks: Accept a talk request from the enemy PM (posts talk_accepted)
+  - decline_talks: Decline a talk request from the enemy PM (posts talk_declined)
 """
 
 import logging
 
 from agent.tools.shared import (
     _fetch_inbox_messages,
+    _get_enemy_pm_id,
     _get_pm_snapshot,
     _get_subordinates,
     _send_inbox_message,
@@ -130,10 +134,88 @@ def create_pm_tools(
             logger.exception("Error in get_strategic_map: %s", e)
             return f"ERROR: {e}"
 
+    async def request_talks(opening_message: str) -> str:
+        """Request diplomatic talks with the enemy PM.
+
+        Posts a talk_request to the enemy PM's inbox. The enemy PM will see this
+        on their next turn and may accept or decline. Talks only begin on
+        acceptance — this call does not start a conversation immediately.
+        """
+        try:
+            enemy_pm_id = await _get_enemy_pm_id(session_factory, faction_id)
+            if enemy_pm_id is None:
+                return "ERROR: No enemy PM found to request talks with."
+            await _send_inbox_message(
+                session_factory,
+                current_tick_fn(),
+                None,  # cross-faction: no faction filter
+                agent_id,
+                enemy_pm_id,
+                "talk_request",
+                opening_message,
+                clearance=5,
+                priority=False,
+            )
+            logger.info("PM %s requested talks with %s", agent_id, enemy_pm_id)
+            return f"Talk request sent to {enemy_pm_id}. They will respond on their next turn."
+        except Exception as e:
+            logger.exception("Error in request_talks: %s", e)
+            return f"ERROR: {e}"
+
+    async def accept_talks(from_pm_id: str) -> str:
+        """Accept a diplomatic talk request from the enemy PM.
+
+        Posts a talk_accepted message to the requester's inbox. The orchestrator
+        will detect this acceptance and run the bounded conversation this tick.
+        """
+        try:
+            await _send_inbox_message(
+                session_factory,
+                current_tick_fn(),
+                None,  # cross-faction
+                agent_id,
+                from_pm_id,
+                "talk_accepted",
+                f"{agent_id} has accepted diplomatic talks.",
+                clearance=5,
+                priority=True,
+            )
+            logger.info("PM %s accepted talks from %s", agent_id, from_pm_id)
+            return f"Talks accepted. Notified {from_pm_id}."
+        except Exception as e:
+            logger.exception("Error in accept_talks: %s", e)
+            return f"ERROR: {e}"
+
+    async def decline_talks(from_pm_id: str) -> str:
+        """Decline a diplomatic talk request from the enemy PM.
+
+        Posts a talk_declined message to the requester's inbox.
+        """
+        try:
+            await _send_inbox_message(
+                session_factory,
+                current_tick_fn(),
+                None,  # cross-faction
+                agent_id,
+                from_pm_id,
+                "talk_declined",
+                f"{agent_id} has declined diplomatic talks.",
+                clearance=5,
+                priority=False,
+            )
+            logger.info("PM %s declined talks from %s", agent_id, from_pm_id)
+            return f"Talks declined. Notified {from_pm_id}."
+        except Exception as e:
+            logger.exception("Error in decline_talks: %s", e)
+            return f"ERROR: {e}"
+
     return [
         issue_directive,
         read_intel_reports,
         consult_intel,
         request_situation_report,
         get_strategic_map,
+        request_talks,
+        accept_talks,
+        decline_talks,
     ]
