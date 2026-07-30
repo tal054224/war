@@ -133,10 +133,10 @@ class IntelOfficerRoleBehavior(RoleBehavior):
     def build_plan_context(self, agent_name: str, tick: int) -> str:
         return (
             f"It is tick {tick} of the war. You are {agent_name}, the intelligence officer.\n"
-            f"Collect one actionable intelligence assessment using randomized collection and "
-            f"cross-reference it against own internal state and enemy press OSINT. Then push "
-            f"the finding to your commander inbox.\n\n"
-            f"Start by calling collect_intelligence(), then push_intel()."
+            f"Decide your own collection plan this tick: pick an available collection action, "
+            f"cross-reference against own internal state and enemy press OSINT, and determine "
+            f"whether to push now, to whom, and with what priority.\n\n"
+            f"Start by reading your inbox, then collect intelligence and disseminate only what is actionable."
             + INTENT_INSTRUCTION
         )
 

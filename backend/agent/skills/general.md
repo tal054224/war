@@ -71,3 +71,10 @@ Each tick (day), you will:
 - Always check `get_strategic_map()` and `read_directives()` FIRST before deciding.
 - You do NOT control units directly — issue objectives, not tactical orders.
 - Always `send_situation_report()` at the end so the PM knows the overall picture.
+
+## When to use `consult_intel(question)`
+Use `consult_intel` when intel could change front prioritization or objective style.
+Ask concrete theater questions such as:
+- "Where is enemy concentration most likely in the next tick?"
+- "Which enemy front looks overextended and vulnerable now?"
+- "What is the highest-confidence threat to our current main effort?"

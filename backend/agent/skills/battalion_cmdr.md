@@ -75,3 +75,10 @@ Each tick (day), you will:
 - Defend orders keep a unit in its current position with a defensive bonus
 - You only see your own front — you have no visibility into the rest of the war. Trust your
   General's objective for the bigger picture.
+
+## When to use `consult_intel(question)`
+Use `consult_intel` for tactical unknowns that affect this tick's orders.
+Ask direct battlefield questions such as:
+- "Which neighboring sector likely has hidden enemy concentration?"
+- "Are we likely facing a real attack here or a diversion?"
+- "What enemy move in my sector should I plan to counter first?"

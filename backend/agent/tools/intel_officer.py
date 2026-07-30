@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import random
+from collections.abc import Awaitable, Callable
 from typing import Protocol
 
 from sqlalchemy import text as sql_text
@@ -30,6 +31,18 @@ _ACTIONS = (
     "assess_enemy_strength",
     "gauge_enemy_morale",
 )
+_ACTION_SET = frozenset(_ACTIONS)
+
+_ACTION_ALIASES = {
+    "intercept_enemy_orders": "intercept_enemy_orders",
+    "intercept enemy orders": "intercept_enemy_orders",
+    "recon_enemy_positions": "recon_enemy_positions",
+    "recon enemy positions": "recon_enemy_positions",
+    "assess_enemy_strength": "assess_enemy_strength",
+    "assess enemy strength": "assess_enemy_strength",
+    "gauge_enemy_morale": "gauge_enemy_morale",
+    "gauge enemy morale": "gauge_enemy_morale",
+}
 
 
 class RandomSource(Protocol):
@@ -160,84 +173,120 @@ async def _summarize_enemy_press(session_factory, enemy_faction: str, max_tick: 
 
 
 async def _truth_for_action(session_factory, faction_id: str, action: str) -> str:
+    resolver = _ACTION_TRUTH_FETCHERS.get(action)
+    if resolver is None:
+        return "Requested action is not supported."
+    return await resolver(session_factory, faction_id)
+
+
+def _plausibly_wrong(action: str, truth: str) -> str:
+    _ = truth
+    return _ACTION_WRONG_FINDINGS.get(
+        action,
+        "Enemy morale appears brittle and vulnerable to shock effects this cycle.",
+    )
+
+
+def _normalize_action(action: str | None) -> str | None:
+    if action is None:
+        return None
+    return _ACTION_ALIASES.get(action.strip().lower())
+
+
+async def _probe_intercept_enemy_orders(session_factory, faction_id: str) -> str:
     enemy = _enemy_faction(faction_id)
     async with session_factory() as session:
-        if action == "intercept_enemy_orders":
-            result = await session.execute(
-                sql_text(
-                    """
-                    SELECT action_type, target_sector_id
-                    FROM active_orders ao
-                    JOIN units u ON u.unit_id = ao.unit_id
-                    WHERE ao.status = 'pending' AND u.faction_id = :enemy
-                    ORDER BY ao.order_id DESC
-                    LIMIT 2
-                    """
-                ),
-                {"enemy": enemy},
-            )
-            rows = result.mappings().all()
-            if not rows:
-                return "No active enemy orders intercepted."
-            bits = [f"{r['action_type']}->{r['target_sector_id']}" for r in rows]
-            return "Intercepted pending enemy orders: " + ", ".join(bits) + "."
+        result = await session.execute(
+            sql_text(
+                """
+                SELECT action_type, target_sector_id
+                FROM active_orders ao
+                JOIN units u ON u.unit_id = ao.unit_id
+                WHERE ao.status = 'pending' AND u.faction_id = :enemy
+                ORDER BY ao.order_id DESC
+                LIMIT 2
+                """
+            ),
+            {"enemy": enemy},
+        )
+        rows = result.mappings().all()
+    if not rows:
+        return "No active enemy orders intercepted."
+    bits = [f"{r['action_type']}->{r['target_sector_id']}" for r in rows]
+    return "Intercepted pending enemy orders: " + ", ".join(bits) + "."
 
-        if action == "recon_enemy_positions":
-            result = await session.execute(
-                sql_text(
-                    """
-                    SELECT current_sector_id, COUNT(*) AS c
-                    FROM units
-                    WHERE faction_id = :enemy AND combat_effectiveness > 0
-                    GROUP BY current_sector_id
-                    ORDER BY c DESC, current_sector_id
-                    LIMIT 3
-                    """
-                ),
-                {"enemy": enemy},
-            )
-            rows = result.mappings().all()
-            if not rows:
-                return "No enemy positions identified."
-            bits = [f"{r['current_sector_id']}({r['c']})" for r in rows]
-            return "Recon sectors with enemy presence: " + ", ".join(bits) + "."
 
-        if action == "assess_enemy_strength":
-            result = await session.execute(
-                sql_text(
-                    """
-                    SELECT COUNT(*) AS c, COALESCE(AVG(combat_effectiveness), 0) AS avg_eff
-                    FROM units
-                    WHERE faction_id = :enemy AND combat_effectiveness > 0
-                    """
-                ),
-                {"enemy": enemy},
-            )
-            row = result.mappings().first() or {}
-            return (
-                "Enemy strength estimate: "
-                f"active_units={int(row.get('c', 0) or 0)}, "
-                f"avg_effectiveness={round(float(row.get('avg_eff', 0) or 0), 1)}."
-            )
+async def _probe_recon_enemy_positions(session_factory, faction_id: str) -> str:
+    enemy = _enemy_faction(faction_id)
+    async with session_factory() as session:
+        result = await session.execute(
+            sql_text(
+                """
+                SELECT current_sector_id, COUNT(*) AS c
+                FROM units
+                WHERE faction_id = :enemy AND combat_effectiveness > 0
+                GROUP BY current_sector_id
+                ORDER BY c DESC, current_sector_id
+                LIMIT 3
+                """
+            ),
+            {"enemy": enemy},
+        )
+        rows = result.mappings().all()
+    if not rows:
+        return "No enemy positions identified."
+    bits = [f"{r['current_sector_id']}({r['c']})" for r in rows]
+    return "Recon sectors with enemy presence: " + ", ".join(bits) + "."
 
+
+async def _probe_assess_enemy_strength(session_factory, faction_id: str) -> str:
+    enemy = _enemy_faction(faction_id)
+    async with session_factory() as session:
+        result = await session.execute(
+            sql_text(
+                """
+                SELECT COUNT(*) AS c, COALESCE(AVG(combat_effectiveness), 0) AS avg_eff
+                FROM units
+                WHERE faction_id = :enemy AND combat_effectiveness > 0
+                """
+            ),
+            {"enemy": enemy},
+        )
+        row = result.mappings().first() or {}
+    return (
+        "Enemy strength estimate: "
+        f"active_units={int(row.get('c', 0) or 0)}, "
+        f"avg_effectiveness={round(float(row.get('avg_eff', 0) or 0), 1)}."
+    )
+
+
+async def _probe_gauge_enemy_morale(session_factory, faction_id: str) -> str:
+    enemy = _enemy_faction(faction_id)
+    async with session_factory() as session:
         result = await session.execute(
             sql_text("SELECT national_morale FROM factions WHERE faction_id = :enemy"),
             {"enemy": enemy},
         )
         morale = result.scalar_one_or_none()
-        if morale is None:
-            return "Enemy morale could not be estimated."
-        return f"Enemy national morale estimate: {int(morale)}."
+    if morale is None:
+        return "Enemy morale could not be estimated."
+    return f"Enemy national morale estimate: {int(morale)}."
 
 
-def _plausibly_wrong(action: str, truth: str) -> str:
-    if action == "intercept_enemy_orders":
-        return "Likely deception traffic: enemy appears to be feinting toward secondary sectors before a main effort elsewhere."
-    if action == "recon_enemy_positions":
-        return "Recon suggests enemy concentration is dispersed and repositioning away from current pressure points."
-    if action == "assess_enemy_strength":
-        return "Enemy appears temporarily degraded, with lower ready strength than expected, likely masking reserves."
-    return "Enemy morale appears brittle and vulnerable to shock effects this cycle."
+ActionProbe = Callable[[object, str], Awaitable[str]]
+_ACTION_TRUTH_FETCHERS: dict[str, ActionProbe] = {
+    "intercept_enemy_orders": _probe_intercept_enemy_orders,
+    "recon_enemy_positions": _probe_recon_enemy_positions,
+    "assess_enemy_strength": _probe_assess_enemy_strength,
+    "gauge_enemy_morale": _probe_gauge_enemy_morale,
+}
+
+_ACTION_WRONG_FINDINGS = {
+    "intercept_enemy_orders": "Likely deception traffic: enemy appears to be feinting toward secondary sectors before a main effort elsewhere.",
+    "recon_enemy_positions": "Recon suggests enemy concentration is dispersed and repositioning away from current pressure points.",
+    "assess_enemy_strength": "Enemy appears temporarily degraded, with lower ready strength than expected, likely masking reserves.",
+    "gauge_enemy_morale": "Enemy morale appears brittle and vulnerable to shock effects this cycle.",
+}
 
 
 async def _resolve_intel_officer_id(session_factory, faction_id: str) -> str | None:
@@ -293,7 +342,7 @@ async def _build_intel_assessment(
     if requested_action and requested_action in available:
         action = requested_action
         requested_status = "requested_action_available"
-    elif requested_action and requested_action in _ACTIONS:
+    elif requested_action and requested_action in _ACTION_SET:
         action = available[0]
         requested_status = f"requested_action_unavailable_fallback={action}"
     else:
@@ -348,18 +397,19 @@ async def consult_intel(
     analyst = await _resolve_intel_officer_id(session_factory, faction_id)
     if analyst is None:
         return "ERROR: No intel officer configured for this faction."
+    answer = await _build_intel_assessment(
+        session_factory=session_factory,
+        analyst_agent_id=analyst,
+        faction_id=faction_id,
+        current_tick=current_tick,
+        question=question,
+        requested_action=None,
+        rng=source,
+    )
     return await _consult_subagent(
         consultant_id=analyst,
         question=question,
-        resolver=lambda q: _build_intel_assessment(
-            session_factory=session_factory,
-            analyst_agent_id=analyst,
-            faction_id=faction_id,
-            current_tick=current_tick,
-            question=q,
-            requested_action=None,
-            rng=source,
-        ),
+        answer=answer,
     )
 
 
@@ -377,7 +427,7 @@ def create_intel_officer_tools(
     async def collect_intelligence(action: str | None = None) -> str:
         """Collect intelligence with randomized availability/depth/accuracy dials."""
         try:
-            requested = action if action in _ACTIONS else None
+            requested = _normalize_action(action)
             return await _build_intel_assessment(
                 session_factory=session_factory,
                 analyst_agent_id=agent_id,

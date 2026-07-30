@@ -47,3 +47,10 @@ Each tick (day), you will:
 - Always check `get_strategic_map()` and read your intel reports FIRST before making decisions.
 - Public mood from your faction's common-people agent is delivered through `read_intel_reports()` as `public_mood` messages, with one-tick delay.
 - You do NOT control units directly. Issue strategic intent, not tactical orders.
+
+## When to use `consult_intel(question)`
+Use `consult_intel` when a same-tick unknown would materially change your directive.
+Ask sharp, decision-linked questions such as:
+- "Which front is most likely enemy main effort this tick?"
+- "Is enemy pressure in the north a feint or a real push?"
+- "What enemy capability should we degrade first in the next 1-2 ticks?"

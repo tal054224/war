@@ -33,6 +33,7 @@ def create_general_tools(
 
     Generals do NOT command units directly — they set intent for their
     battalion commanders via assign_objective().
+    intel_rng is an optional injected RNG source for deterministic consult_intel tests.
     """
 
     async def get_strategic_map() -> str:

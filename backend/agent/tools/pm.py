@@ -25,7 +25,10 @@ logger = logging.getLogger(__name__)
 def create_pm_tools(
     agent_id, faction_id, clearance_level, current_tick_fn, session_factory, intel_rng=None
 ):
-    """Create PM-specific tools bound to an agent's identity."""
+    """Create PM-specific tools bound to an agent's identity.
+
+    intel_rng is an optional injected RNG source for deterministic consult_intel tests.
+    """
 
     async def _resolve_general(target_id: str) -> tuple[bool, str]:
         """Validate that target_id is one of this PM's subordinate generals.

@@ -214,7 +214,10 @@ def create_battalion_tools(
     agent_id, faction_id, clearance_level, current_tick_fn, session_factory,
     sector_graph: nx.Graph | None = None, intel_rng=None,
 ):
-    """Create battalion-commander-specific tactical tools bound to an agent's identity."""
+    """Create battalion-commander-specific tactical tools bound to an agent's identity.
+
+    intel_rng is an optional injected RNG source for deterministic consult_intel tests.
+    """
     _sector_graph = sector_graph if sector_graph is not None else nx.Graph()
 
     async def issue_order(
