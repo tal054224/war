@@ -199,3 +199,76 @@ async def test_decline_talks_posts_decline_to_requesting_pm():
 
     assert "declined" in result.lower()
     assert "blue_pm" in result
+
+
+# ---------------------------------------------------------------------------
+# Event emission from diplomacy tools (via _write_tick_event)
+# ---------------------------------------------------------------------------
+
+def _make_tracking_factory(rows_by_keyword: dict):
+    """Factory that records all SQL executed across all sessions."""
+    from contextlib import asynccontextmanager
+    from tests.conftest import FakeSession
+
+    executed: list[str] = []
+
+    @asynccontextmanager
+    async def factory():
+        session = FakeSession(rows_by_keyword)
+        yield session
+        executed.extend(session._executed)
+
+    return factory, executed
+
+
+@pytest.mark.asyncio
+async def test_request_talks_emits_talk_requested_event():
+    """request_talks writes a talk_requested event to tick_log."""
+    factory, executed = _make_tracking_factory({
+        "role = 'pm' AND faction_id": [{"agent_id": "red_pm"}],
+    })
+    tools = {
+        t.__name__: t
+        for t in create_pm_tools(
+            agent_id="blue_pm", faction_id="blue_team", clearance_level=5,
+            current_tick_fn=lambda: 5, session_factory=factory,
+        )
+    }
+
+    await tools["request_talks"]("Let us talk.")
+
+    assert any("tick_log" in sql.lower() for sql in executed)
+
+
+@pytest.mark.asyncio
+async def test_accept_talks_emits_diplomacy_accepted_event():
+    """accept_talks writes a diplomacy_accepted event to tick_log."""
+    factory, executed = _make_tracking_factory({})
+    tools = {
+        t.__name__: t
+        for t in create_pm_tools(
+            agent_id="red_pm", faction_id="red_team", clearance_level=5,
+            current_tick_fn=lambda: 5, session_factory=factory,
+        )
+    }
+
+    await tools["accept_talks"]("blue_pm")
+
+    assert any("tick_log" in sql.lower() for sql in executed)
+
+
+@pytest.mark.asyncio
+async def test_decline_talks_emits_talk_declined_event():
+    """decline_talks writes a talk_declined event to tick_log."""
+    factory, executed = _make_tracking_factory({})
+    tools = {
+        t.__name__: t
+        for t in create_pm_tools(
+            agent_id="red_pm", faction_id="red_team", clearance_level=5,
+            current_tick_fn=lambda: 5, session_factory=factory,
+        )
+    }
+
+    await tools["decline_talks"]("blue_pm")
+
+    assert any("tick_log" in sql.lower() for sql in executed)

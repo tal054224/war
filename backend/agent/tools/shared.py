@@ -6,7 +6,44 @@ faction-wide strategic snapshot (used by both PM and General) in one place so
 each role's tool module only contains what's unique to that role.
 """
 
+import json
+from datetime import datetime, timezone
+
 from sqlalchemy import text as sql_text
+
+
+async def _write_tick_event(
+    session_factory,
+    tick: int,
+    phase: str,
+    agent_id: str | None,
+    event_type: str,
+    detail: dict,
+) -> None:
+    """
+    Write a structured event directly to tick_log from within a tool.
+
+    Tools have session_factory and current_tick but not the Orchestrator's
+    _log_tick (which also broadcasts over WebSocket). This helper writes the
+    persistent event record only; live broadcast is skipped.
+    The event still appears in the event stream / timeline replay.
+    """
+    async with session_factory() as session:
+        await session.execute(
+            sql_text("""
+                INSERT INTO tick_log (tick, phase, agent_id, event_type, detail, created_at)
+                VALUES (:tick, :phase, :agent, :etype, :detail, :now)
+            """),
+            {
+                "tick": tick,
+                "phase": phase,
+                "agent": agent_id,
+                "etype": event_type,
+                "detail": json.dumps(detail),
+                "now": datetime.now(timezone.utc).replace(tzinfo=None),
+            },
+        )
+        await session.commit()
 
 
 async def _send_inbox_message(

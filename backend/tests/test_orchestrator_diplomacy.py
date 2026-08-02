@@ -268,8 +268,8 @@ async def test_diplomacy_agreement_includes_both_pm_ids():
 
 
 @pytest.mark.asyncio
-async def test_diplomacy_emits_accepted_event():
-    """Acceptance emits a diplomacy_accepted event before the conversation starts."""
+async def test_diplomacy_emits_session_started_event():
+    """Starting an exchange emits a diplomacy_session_started event."""
     messages, broadcast = _recording_broadcast()
     blue_pm = _StubPM("blue_pm", "blue_team")
     red_pm = _StubPM("red_pm", "red_team")
@@ -288,10 +288,10 @@ async def test_diplomacy_emits_accepted_event():
 
     await orch._phase_diplomacy(tick=5)
 
-    accepted_events = [m for m in messages if m.get("event_type") == "diplomacy_accepted"]
-    assert len(accepted_events) == 1
-    assert accepted_events[0]["detail"]["acceptor_id"] == "red_pm"
-    assert accepted_events[0]["detail"]["requester_id"] == "blue_pm"
+    started_events = [m for m in messages if m.get("event_type") == "diplomacy_session_started"]
+    assert len(started_events) == 1
+    assert started_events[0]["detail"]["acceptor_id"] == "red_pm"
+    assert started_events[0]["detail"]["requester_id"] == "blue_pm"
 
 
 @pytest.mark.asyncio
@@ -347,102 +347,6 @@ async def test_diplomacy_emits_session_complete_event():
     assert ev["detail"]["acceptor_id"] == "red_pm"
 
 
-# ---------------------------------------------------------------------------
-# Signal emission (talk_requested / talk_declined appear in event stream)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_diplomacy_emits_talk_requested_event():
-    """A talk_request posted this tick triggers a talk_requested event."""
-    messages, broadcast = _recording_broadcast()
-    blue_pm = _StubPM("blue_pm", "blue_team")
-    red_pm = _StubPM("red_pm", "red_team")
-
-    orch = Orchestrator(
-        make_session_factory({
-            "talk_request": [
-                {
-                    "sender_agent_id": "blue_pm",
-                    "target_agent_id": "red_pm",
-                    "content": "Let us negotiate.",
-                }
-            ],
-            # No accepted talks — just the request signal
-            "talk_accepted": [],
-            "talk_declined": [],
-        }),
-        on_broadcast=broadcast,
-    )
-    orch._agents = {"blue_pm": blue_pm, "red_pm": red_pm}
-
-    await orch._emit_diplomacy_signals(tick=3)
-
-    requested_events = [m for m in messages if m.get("event_type") == "talk_requested"]
-    assert len(requested_events) == 1
-    ev = requested_events[0]
-    assert ev["detail"]["requester_id"] == "blue_pm"
-    assert ev["detail"]["target_id"] == "red_pm"
-
-
-@pytest.mark.asyncio
-async def test_diplomacy_emits_talk_declined_event():
-    """A talk_declined posted this tick triggers a talk_declined event."""
-    messages, broadcast = _recording_broadcast()
-    blue_pm = _StubPM("blue_pm", "blue_team")
-    red_pm = _StubPM("red_pm", "red_team")
-
-    orch = Orchestrator(
-        make_session_factory({
-            "talk_request": [],
-            "talk_declined": [
-                {"sender_agent_id": "red_pm", "target_agent_id": "blue_pm"}
-            ],
-            "talk_accepted": [],
-        }),
-        on_broadcast=broadcast,
-    )
-    orch._agents = {"blue_pm": blue_pm, "red_pm": red_pm}
-
-    await orch._emit_diplomacy_signals(tick=4)
-
-    declined_events = [m for m in messages if m.get("event_type") == "talk_declined"]
-    assert len(declined_events) == 1
-    ev = declined_events[0]
-    assert ev["detail"]["decliner_id"] == "red_pm"
-    assert ev["detail"]["requester_id"] == "blue_pm"
-
-
-@pytest.mark.asyncio
-async def test_diplomacy_stores_plan_memory_for_declined_talks():
-    """Declined talks store plan memories on both the decliner and the requester."""
-    stored: dict[str, list[str]] = {"blue_pm": [], "red_pm": []}
-
-    blue_pm = _StubPM("blue_pm", "blue_team")
-    red_pm = _StubPM("red_pm", "red_team")
-
-    class _TrackingMemory:
-        def __init__(self, aid):
-            self._aid = aid
-
-        async def store_plan(self, text: str) -> None:
-            stored[self._aid].append(text)
-
-    blue_pm.memory = _TrackingMemory("blue_pm")
-    red_pm.memory = _TrackingMemory("red_pm")
-
-    orch = Orchestrator(
-        make_session_factory({
-            "talk_request": [],
-            "talk_declined": [
-                {"sender_agent_id": "red_pm", "target_agent_id": "blue_pm"}
-            ],
-            "talk_accepted": [],
-        })
-    )
-    orch._agents = {"blue_pm": blue_pm, "red_pm": red_pm}
-
-    await orch._emit_diplomacy_signals(tick=4)
-
-    assert any("declined" in m.lower() for m in stored["red_pm"])
-    assert any("declined" in m.lower() for m in stored["blue_pm"])
+# (Signal emission events — talk_requested, diplomacy_accepted, talk_declined —
+#  are emitted by the PM tools themselves and tested at the tool-factory seam
+#  in test_pm_tools.py)

@@ -20,6 +20,7 @@ from agent.tools.shared import (
     _get_pm_snapshot,
     _get_subordinates,
     _send_inbox_message,
+    _write_tick_event,
 )
 from agent.tools.intel_officer import consult_intel as consult_intel_assessment
 
@@ -137,24 +138,29 @@ def create_pm_tools(
     async def request_talks(opening_message: str) -> str:
         """Request diplomatic talks with the enemy PM.
 
-        Posts a talk_request to the enemy PM's inbox. The enemy PM will see this
-        on their next turn and may accept or decline. Talks only begin on
-        acceptance — this call does not start a conversation immediately.
+        Posts a talk_request to the enemy PM's inbox and records a talk_requested
+        event in the event stream. The enemy PM sees this on their next turn and
+        may accept or decline. If accepted, talks run two ticks later (before the
+        plan phase) so both PMs can act on the exchange's outcome.
         """
         try:
             enemy_pm_id = await _get_enemy_pm_id(session_factory, faction_id)
             if enemy_pm_id is None:
                 return "ERROR: No enemy PM found to request talks with."
+            tick = current_tick_fn()
             await _send_inbox_message(
                 session_factory,
-                current_tick_fn(),
+                tick,
                 None,  # cross-faction: no faction filter
                 agent_id,
                 enemy_pm_id,
                 "talk_request",
                 opening_message,
                 clearance=5,
-                priority=False,
+            )
+            await _write_tick_event(
+                session_factory, tick, "diplomacy", agent_id, "talk_requested",
+                {"requester_id": agent_id, "target_id": enemy_pm_id, "opening_message": opening_message[:200]},
             )
             logger.info("PM %s requested talks with %s", agent_id, enemy_pm_id)
             return f"Talk request sent to {enemy_pm_id}. They will respond on their next turn."
@@ -165,20 +171,25 @@ def create_pm_tools(
     async def accept_talks(from_pm_id: str) -> str:
         """Accept a diplomatic talk request from the enemy PM.
 
-        Posts a talk_accepted message to the requester's inbox. The orchestrator
-        will detect this acceptance and run the bounded conversation this tick.
+        Posts a talk_accepted message to the requester's inbox and records a
+        diplomacy_accepted event. The orchestrator will detect this acceptance
+        next tick and run the bounded exchange before the plan phase.
         """
         try:
+            tick = current_tick_fn()
             await _send_inbox_message(
                 session_factory,
-                current_tick_fn(),
+                tick,
                 None,  # cross-faction
                 agent_id,
                 from_pm_id,
                 "talk_accepted",
                 f"{agent_id} has accepted diplomatic talks.",
                 clearance=5,
-                priority=True,
+            )
+            await _write_tick_event(
+                session_factory, tick, "diplomacy", agent_id, "diplomacy_accepted",
+                {"acceptor_id": agent_id, "requester_id": from_pm_id},
             )
             logger.info("PM %s accepted talks from %s", agent_id, from_pm_id)
             return f"Talks accepted. Notified {from_pm_id}."
@@ -189,19 +200,24 @@ def create_pm_tools(
     async def decline_talks(from_pm_id: str) -> str:
         """Decline a diplomatic talk request from the enemy PM.
 
-        Posts a talk_declined message to the requester's inbox.
+        Posts a talk_declined message to the requester's inbox and records a
+        talk_declined event so spectators can follow the diplomacy.
         """
         try:
+            tick = current_tick_fn()
             await _send_inbox_message(
                 session_factory,
-                current_tick_fn(),
+                tick,
                 None,  # cross-faction
                 agent_id,
                 from_pm_id,
                 "talk_declined",
                 f"{agent_id} has declined diplomatic talks.",
                 clearance=5,
-                priority=False,
+            )
+            await _write_tick_event(
+                session_factory, tick, "diplomacy", agent_id, "talk_declined",
+                {"decliner_id": agent_id, "requester_id": from_pm_id},
             )
             logger.info("PM %s declined talks from %s", agent_id, from_pm_id)
             return f"Talks declined. Notified {from_pm_id}."

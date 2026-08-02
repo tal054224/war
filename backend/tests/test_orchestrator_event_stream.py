@@ -49,6 +49,7 @@ def _stub_phases_logging_events(orch: Orchestrator) -> None:
         return run
 
     orch._phase_observe = _phase("observe")
+    orch._phase_diplomacy = _phase("diplomacy")
     orch._phase_plan = _phase("plan")
     orch._phase_commit = _phase("commit")
     orch._phase_resolve = _phase("resolve")
@@ -72,7 +73,7 @@ async def test_advance_tick_streams_events_in_phase_order_within_lifecycle():
     assert types[-1] == "tick_completed"
 
     event_phases = [m["phase"] for m in messages if m["type"] == "event"]
-    assert event_phases == ["observe", "plan", "commit", "resolve", "reflect"]
+    assert event_phases == ["observe", "diplomacy", "plan", "commit", "resolve", "reflect"]
 
 
 async def test_tick_started_carries_the_tick_number():

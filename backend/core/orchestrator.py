@@ -168,23 +168,29 @@ class Orchestrator:
         observe_results = await self._phase_observe(tick)
         summary["phases"]["observe"] = observe_results
 
-        # Phase 2: Plan (simultaneous) — agents act, then diplomacy runs within this phase
-        logger.info("--- Phase 2: PLAN ---")
+        # Phase 2: Diplomacy — bounded PM↔PM exchanges for talks accepted last tick.
+        # Runs before the cognitive loop so agents can plan with the exchange's outcome.
+        logger.info("--- Phase 2: DIPLOMACY ---")
+        diplomacy_results = await self._phase_diplomacy(tick)
+        summary["phases"]["diplomacy"] = diplomacy_results
+
+        # Phase 3: Plan (simultaneous agent cognitive loop)
+        logger.info("--- Phase 3: PLAN ---")
         plan_results = await self._phase_plan(tick)
         summary["phases"]["plan"] = plan_results
 
-        # Phase 3: Commit
-        logger.info("--- Phase 3: COMMIT ---")
+        # Phase 4: Commit
+        logger.info("--- Phase 4: COMMIT ---")
         commit_results = await self._phase_commit(tick)
         summary["phases"]["commit"] = commit_results
 
-        # Phase 4: Resolve
-        logger.info("--- Phase 4: RESOLVE ---")
+        # Phase 5: Resolve
+        logger.info("--- Phase 5: RESOLVE ---")
         resolve_results = await self._phase_resolve(tick)
         summary["phases"]["resolve"] = resolve_results
 
-        # Phase 5: Reflect
-        logger.info("--- Phase 5: REFLECT ---")
+        # Phase 6: Reflect
+        logger.info("--- Phase 6: REFLECT ---")
         reflect_results = await self._phase_reflect(tick)
         summary["phases"]["reflect"] = reflect_results
 
@@ -340,10 +346,6 @@ class Orchestrator:
                 else:
                     results[aid] = str(response)[:200]
 
-        # After all agents act, run diplomacy within this plan phase.
-        # Events are emitted to tick_log; results are not merged into agent results.
-        await self._phase_diplomacy(tick)
-
         return results
 
     def _build_plan_context(self, agent: WarAgent, tick: int) -> str:
@@ -352,21 +354,21 @@ class Orchestrator:
         return behavior.build_plan_context(agent.name, tick)
 
     # ------------------------------------------------------------------
-    # Diplomacy (runs within the plan phase, after all agents act)
+    # Diplomacy (Phase 2: runs before the plan phase, exchanges from prior tick)
     # ------------------------------------------------------------------
 
     async def _phase_diplomacy(self, tick: int) -> dict:
         """
-        Emit events for diplomacy signals posted this tick, then run any
-        bounded PM↔PM conversations where acceptance was received.
+        Run bounded PM↔PM conversations for talks accepted in the previous tick.
 
-        Both steps run within the plan phase — the exchange completes in the
-        same tick the accepting PM acts (not subject to one-hop-per-tick).
-        Emitted events: talk_requested, talk_declined, diplomacy_accepted,
-        diplomacy_turn, diplomacy_agreement (if reached), diplomacy_session_complete.
+        Timing: runs between observe and plan so both PMs enter the cognitive
+        loop already holding the exchange's outcome in their memories.
+
+        Tools (request_talks, accept_talks, decline_talks) emit their own events
+        to the event stream when called. This phase only handles the exchange itself.
+        Emits: diplomacy_session_started, diplomacy_turn, diplomacy_agreement
+        (if reached), diplomacy_session_complete.
         """
-        await self._emit_diplomacy_signals(tick)
-
         accepted_talks = await self._find_accepted_talks(tick)
         results: dict[str, str] = {}
 
@@ -375,7 +377,7 @@ class Orchestrator:
             requester_id: str = item["requester_id"]
             opening_message: str = item["opening_message"]
 
-            await self._log_tick(tick, "diplomacy", acceptor_id, "diplomacy_accepted", {
+            await self._log_tick(tick, "diplomacy", acceptor_id, "diplomacy_session_started", {
                 "acceptor_id": acceptor_id,
                 "requester_id": requester_id,
             })
@@ -387,76 +389,12 @@ class Orchestrator:
 
         return results
 
-    async def _emit_diplomacy_signals(self, tick: int) -> None:
-        """
-        Scan for talk_request and talk_declined inbox messages posted this tick.
-        Emits an event for each and stores a plan memory on the relevant agents.
-
-        Tools post to the inbox but cannot call _log_tick directly; this scan
-        bridges the gap so the event stream includes requests and declines.
-        """
-        async with self._session_factory() as session:
-            req_result = await session.execute(
-                sql_text("""
-                    SELECT sender_agent_id, target_agent_id, content
-                    FROM intelligence_reports
-                    WHERE topic = 'talk_request' AND tick_published = :tick
-                """),
-                {"tick": tick},
-            )
-            requests = req_result.mappings().all()
-
-        async with self._session_factory() as session:
-            dec_result = await session.execute(
-                sql_text("""
-                    SELECT sender_agent_id, target_agent_id
-                    FROM intelligence_reports
-                    WHERE topic = 'talk_declined' AND tick_published = :tick
-                """),
-                {"tick": tick},
-            )
-            declines = dec_result.mappings().all()
-
-        for row in requests:
-            requester_id = row["sender_agent_id"]
-            target_id = row["target_agent_id"]
-            opening = row["content"]
-            await self._log_tick(tick, "diplomacy", requester_id, "talk_requested", {
-                "requester_id": requester_id,
-                "target_id": target_id,
-                "opening_message": opening[:200],
-            })
-            agent = self._agents.get(requester_id)
-            if agent is not None:
-                try:
-                    await agent.memory.store_plan(
-                        f"I requested diplomatic talks with {target_id} at tick {tick}: {opening[:100]}"
-                    )
-                except Exception:
-                    logger.exception("Failed to store talk_request memory for %s", requester_id)
-
-        for row in declines:
-            decliner_id = row["sender_agent_id"]
-            requester_id = row["target_agent_id"]
-            await self._log_tick(tick, "diplomacy", decliner_id, "talk_declined", {
-                "decliner_id": decliner_id,
-                "requester_id": requester_id,
-            })
-            for aid, memory_text in [
-                (decliner_id, f"I declined diplomatic talks from {requester_id} at tick {tick}."),
-                (requester_id, f"My request for talks with {decliner_id} was declined at tick {tick}."),
-            ]:
-                agent = self._agents.get(aid)
-                if agent is not None:
-                    try:
-                        await agent.memory.store_plan(memory_text)
-                    except Exception:
-                        logger.exception("Failed to store decline memory for %s", aid)
-
     async def _find_accepted_talks(self, tick: int) -> list[dict]:
         """
-        Return accepted talk pairs for this tick, each with their opening message.
+        Return accepted talk pairs from the previous tick, each with their opening message.
 
+        Looks back one tick so agents act on exchange outcomes in the same tick
+        the exchange runs (N+2 pattern: request N, accept N+1, exchange N+2).
         Each entry: {acceptor_id, requester_id, opening_message}.
         """
         async with self._session_factory() as session:
@@ -464,9 +402,9 @@ class Orchestrator:
                 sql_text("""
                     SELECT sender_agent_id, target_agent_id
                     FROM intelligence_reports
-                    WHERE topic = 'talk_accepted' AND tick_published = :tick
+                    WHERE topic = 'talk_accepted' AND tick_published = :prev_tick
                 """),
-                {"tick": tick},
+                {"prev_tick": max(0, tick - 1)},
             )
             accepted_rows = result.mappings().all()
 
