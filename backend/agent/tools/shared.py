@@ -136,7 +136,7 @@ async def _fetch_inbox_messages(
 
     async with session_factory() as session:
         result = await session.execute(
-            sql_text(query + " ORDER BY tick_published DESC, report_id DESC"), params
+            sql_text(query + " ORDER BY is_priority DESC, tick_published DESC, report_id DESC"), params
         )
         rows = result.mappings().all()
 
@@ -150,6 +150,48 @@ async def _fetch_inbox_messages(
             for r in rows
         ]
     )
+
+
+async def _fetch_urgent_same_tick_messages(
+    session_factory,
+    *,
+    agent_id: str,
+    clearance: int,
+    tick: int,
+) -> str:
+    """
+    Fetch priority messages sent to ``agent_id`` at exactly ``tick``, formatted
+    for injection into an interrupt briefing.
+
+    Returns the formatted block (same format as _fetch_inbox_messages) or ""
+    when there are no urgent same-tick messages for this agent.
+    """
+    async with session_factory() as session:
+        result = await session.execute(
+            sql_text("""
+                SELECT report_id, tick_published, sender_agent_id, topic, content
+                FROM intelligence_reports
+                WHERE is_priority = true
+                  AND tick_published = :tick
+                  AND target_agent_id = :agent
+                  AND classification_level <= :clearance
+                ORDER BY report_id DESC
+            """),
+            {"tick": tick, "agent": agent_id, "clearance": clearance},
+        )
+        rows = result.mappings().all()
+
+    if not rows:
+        return ""
+    return "\n\n---\n\n".join(
+        [
+            f"[Tick {r['tick_published']}] From: {r['sender_agent_id'] or 'SYSTEM'}"
+            f" | Topic: {r['topic']}"
+            f" | PRIORITY: urgent\n{r['content']}"
+            for r in rows
+        ]
+    )
+
 
 
 async def _send_intel_report(

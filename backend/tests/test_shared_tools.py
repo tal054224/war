@@ -552,3 +552,114 @@ async def test_pm_snapshot_lists_subordinate_generals_by_id():
     result = await _get_pm_snapshot(factory, "blue_team", agent_id="blue_pm")
     assert "general_id=blue_general" in result
     assert "general_id=blue_general_2" in result
+
+
+# ---------------------------------------------------------------------------
+# _fetch_inbox_messages — priority ordering (issue #23 Part A)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_fetch_inbox_messages_orders_priority_before_normal():
+    """
+    The SQL query must include `is_priority DESC` before tick_published so that
+    priority mail surfaces first in every normal inbox read.
+    """
+    executed_sqls: list[str] = []
+
+    class RecordingSession(FakeSession):
+        async def execute(self, stmt, params=None):
+            executed_sqls.append(str(stmt))
+            return await super().execute(stmt, params)
+
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def factory():
+        yield RecordingSession({"FROM intelligence_reports": []})
+
+    await _fetch_inbox_messages(
+        factory, "blue_general", "blue_team", clearance=3, since_tick=0
+    )
+
+    assert executed_sqls, "expected at least one SQL statement"
+    order_sql = executed_sqls[-1].upper()
+    # is_priority DESC must come before tick_published DESC
+    assert "IS_PRIORITY DESC" in order_sql, "ORDER BY must include IS_PRIORITY DESC"
+    priority_pos = order_sql.index("IS_PRIORITY DESC")
+    tick_pos = order_sql.index("TICK_PUBLISHED DESC")
+    assert priority_pos < tick_pos, "IS_PRIORITY DESC must precede TICK_PUBLISHED DESC"
+
+
+# ---------------------------------------------------------------------------
+# _fetch_urgent_same_tick_messages — comms helper seam (issue #23 Part B)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_fetch_urgent_same_tick_messages_returns_only_priority_same_tick():
+    """
+    _fetch_urgent_same_tick_messages returns rows that are is_priority and
+    tick_published == tick; normal or different-tick rows are excluded.
+    """
+    from agent.tools.shared import _fetch_urgent_same_tick_messages
+
+    rows = [
+        {
+            "report_id": 10,
+            "tick_published": 3,
+            "sender_agent_id": "blue_intel_officer",
+            "topic": "urgent_intel",
+            "content": "Tick-3 urgent finding",
+            "is_priority": True,
+        },
+    ]
+    factory = make_session_factory({"FROM intelligence_reports": rows})
+    result = await _fetch_urgent_same_tick_messages(
+        factory, agent_id="blue_general", clearance=3, tick=3
+    )
+    assert "Tick-3 urgent finding" in result
+    assert "PRIORITY: urgent" in result
+    assert "[Tick 3]" in result
+
+
+@pytest.mark.asyncio
+async def test_fetch_urgent_same_tick_messages_returns_empty_string_when_none():
+    """Returns empty string when there are no urgent same-tick messages."""
+    from agent.tools.shared import _fetch_urgent_same_tick_messages
+
+    factory = make_session_factory({"FROM intelligence_reports": []})
+    result = await _fetch_urgent_same_tick_messages(
+        factory, agent_id="blue_general", clearance=3, tick=5
+    )
+    assert result == ""
+
+
+@pytest.mark.asyncio
+async def test_fetch_urgent_same_tick_messages_formats_multiple():
+    """Multiple urgent rows are joined with separator in the returned block."""
+    from agent.tools.shared import _fetch_urgent_same_tick_messages
+
+    rows = [
+        {
+            "report_id": 20,
+            "tick_published": 4,
+            "sender_agent_id": "blue_intel_officer",
+            "topic": "urgent_intel",
+            "content": "Finding A",
+            "is_priority": True,
+        },
+        {
+            "report_id": 21,
+            "tick_published": 4,
+            "sender_agent_id": "blue_intel_officer",
+            "topic": "urgent_intel",
+            "content": "Finding B",
+            "is_priority": True,
+        },
+    ]
+    factory = make_session_factory({"FROM intelligence_reports": rows})
+    result = await _fetch_urgent_same_tick_messages(
+        factory, agent_id="blue_general", clearance=3, tick=4
+    )
+    assert "Finding A" in result
+    assert "Finding B" in result
+    assert "---" in result  # separator between entries

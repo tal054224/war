@@ -27,7 +27,7 @@ from agent.agent import WarAgent
 from agent.memory import resolve_memory_budget
 from agent.roles import RoleFactory
 from agent.tools.battalion import _get_local_map
-from agent.tools.shared import _get_general_snapshot, _get_pm_snapshot, _send_inbox_message
+from agent.tools.shared import _get_general_snapshot, _get_pm_snapshot, _send_inbox_message, _fetch_urgent_same_tick_messages
 from core.constants import TERRAIN_DEFENSE_BONUS, UNIT_TYPE_MATCHUP
 
 logger = logging.getLogger(__name__)
@@ -178,6 +178,13 @@ class Orchestrator:
         logger.info("--- Phase 3: PLAN ---")
         plan_results = await self._phase_plan(tick)
         summary["phases"]["plan"] = plan_results
+
+        # Phase 3.5: Interrupt — bounded post-plan sweep for priority same-tick mail.
+        # Runs once, non-recursively, after plan and before commit so urgent intel
+        # can change this tick's orders before they are locked (ADR 0003).
+        logger.info("--- Phase 3.5: INTERRUPT ---")
+        interrupt_results = await self._phase_interrupt(tick)
+        summary["phases"]["interrupt"] = interrupt_results
 
         # Phase 4: Commit
         logger.info("--- Phase 4: COMMIT ---")
@@ -648,6 +655,140 @@ class Orchestrator:
                 "error": str(e),
             })
             raise
+
+    # ------------------------------------------------------------------
+    # Interrupt sub-phase (between plan and commit — ADR 0003)
+    # ------------------------------------------------------------------
+
+    async def _phase_interrupt(self, tick: int) -> dict:
+        """
+        Bounded post-plan sweep for priority same-tick messages (ADR 0003).
+
+        Runs once, non-recursively, after _phase_plan and before _phase_commit.
+        Urgent messages produced *during* an interrupt rerun are NOT swept again
+        this tick — they deliver next tick per normal one-hop rules (no livelock).
+
+        Flow:
+        1. Query intelligence_reports for is_priority=true, tick_published=tick,
+           target != sender. Collect distinct target_agent_ids that are loaded.
+        2. If none, return {} (common case — no overhead).
+        3. For each targeted recipient, fetch their urgent block, build an
+           interrupt briefing, and rerun them concurrently (asyncio.gather).
+        4. Emit interrupt_triggered once and agent_reran per rerun.
+        5. Return {agent_id: truncated_response} summary.
+        """
+        # Step 1: find urgent same-tick rows posted to loaded agents (not self-sent)
+        async with self._session_factory() as session:
+            result = await session.execute(
+                sql_text("""
+                    SELECT DISTINCT target_agent_id, sender_agent_id
+                    FROM intelligence_reports
+                    WHERE is_priority = true
+                      AND tick_published = :tick
+                      AND target_agent_id IS NOT NULL
+                      AND target_agent_id != sender_agent_id
+                """),
+                {"tick": tick},
+            )
+            urgent_rows = result.mappings().all()
+
+        # Step 2: filter to loaded agents only, enforcing sender != target in Python
+        # (FakeSession doesn't apply SQL WHERE; real DB does, but Python guard is safe)
+        recipient_ids = {
+            row["target_agent_id"]
+            for row in urgent_rows
+            if (
+                row["target_agent_id"] in self._agents
+                and row["target_agent_id"] != row["sender_agent_id"]
+            )
+        }
+        urgent_count = len(urgent_rows)
+
+        if not recipient_ids:
+            return {}
+
+        # Step 3: emit interrupt_triggered event
+        await self._log_tick(tick, "interrupt", None, "interrupt_triggered", {
+            "recipient_agent_ids": sorted(recipient_ids),
+            "urgent_message_count": urgent_count,
+        })
+        logger.info(
+            "Interrupt sweep: %d urgent message(s) → reruns for %s",
+            urgent_count,
+            sorted(recipient_ids),
+        )
+
+        # Step 4: rerun each recipient concurrently, each exactly once
+        tasks = {
+            aid: asyncio.create_task(self._run_interrupt_agent(self._agents[aid], tick))
+            for aid in sorted(recipient_ids)
+        }
+        responses = await asyncio.gather(*tasks.values(), return_exceptions=True)
+
+        summary: dict[str, str] = {}
+        for aid, response in zip(tasks.keys(), responses):
+            if isinstance(response, Exception):
+                logger.error("Interrupt rerun of %s failed: %s", aid, response)
+                summary[aid] = f"ERROR: {response}"
+            elif isinstance(response, BaseException):
+                raise response
+            else:
+                summary[aid] = str(response)[:200]
+
+        return summary
+
+    async def _run_interrupt_agent(self, agent: WarAgent, tick: int) -> str:
+        """
+        Rerun a single agent with urgent same-tick intel injected into its briefing.
+
+        Builds an interrupt briefing by prepending the urgent banner and fetched
+        urgent block to the normal plan context, then runs the agent the same way
+        _run_agent_safe does. Persists reasoning (overwrites this tick's record —
+        acceptable per ADR 0003; full audit trail remains in tick_log).
+        """
+        # Fetch urgent messages for this agent at this tick
+        urgent_block = await _fetch_urgent_same_tick_messages(
+            self._session_factory,
+            agent_id=agent.agent_id,
+            clearance=agent.clearance_level,
+            tick=tick,
+        )
+
+        normal_context = self._build_plan_context(agent, tick)
+        briefing = (
+            "[URGENT INTERRUPT] New priority intelligence arrived after you acted this tick.\n"
+            "Reconsider your current-tick decision in light of it. You may revise or reaffirm\n"
+            "your orders; any new orders you issue now still resolve this tick.\n"
+            f"{urgent_block}\n"
+            "--- (your original briefing follows) ---\n"
+            f"{normal_context}"
+        )
+
+        try:
+            full_briefing = await self._inject_memories(agent, briefing)
+            response = await agent.run(full_briefing)
+            await self._persist_reasoning(
+                tick, agent.agent_id, agent.last_prompt or full_briefing, response,
+                getattr(agent, "last_tool_calls", None) or [],
+            )
+            await self._log_tick(tick, "interrupt", agent.agent_id, "agent_reran", {
+                "role": agent.role,
+                "response": response[:200],
+            })
+            intent = _extract_intent(response)
+            if intent:
+                await agent.memory.store_plan(intent)
+            return response
+        except Exception as e:
+            logger.exception("Interrupt rerun of agent %s failed", agent.agent_id)
+            await self._log_tick(tick, "interrupt", agent.agent_id, "agent_error", {
+                "error": str(e),
+            })
+            raise
+
+    # ------------------------------------------------------------------
+    # End of interrupt sub-phase
+    # ------------------------------------------------------------------
 
     async def _phase_commit(self, tick: int) -> dict:
         """
