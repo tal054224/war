@@ -3,15 +3,18 @@ import {
   deriveCombatLog,
   deriveOrdersQueue,
   deriveIntelReports,
+  derivePressFeed,
+  deriveInboxMessages,
+  deriveDiplomacyLog,
+  derivePublicMood,
   deriveRawTable,
 } from '../store/godModeStore';
 
 /**
  * GodModePanels — the god-mode DB transparency layer (#7): orders queue, intel
- * reports, combat log and a raw DB explorer. Every panel is a thin reader of the
- * pure godModeStore. The combat log reads the unified event stream the timeline
- * already holds; orders/intel/raw rows are fetched from the backend scoped to the
- * current scrub tick. Everything here is strictly read-only.
+ * reports, combat log, raw DB explorer, plus panels for the PRD-15 features:
+ * press feed, A2A inbox, diplomacy log, and public mood.
+ * Every panel is a thin reader of the pure godModeStore. Strictly read-only.
  */
 function GodModePanels({ events = [], scrubTick, collapsed = false, onToggleCollapse, onFetchTable, onFetchTables, onFetchSnapshot }) {
   const [orders, setOrders] = useState([]);
@@ -26,38 +29,37 @@ function GodModePanels({ events = [], scrubTick, collapsed = false, onToggleColl
     [events, scrubTick]
   );
 
+  // Diplomacy log derived from the event stream.
+  const diplomacyLog = useMemo(
+    () => deriveDiplomacyLog(events, scrubTick),
+    [events, scrubTick]
+  );
+
   // Load the browsable table list once.
   useEffect(() => {
     if (!onFetchTables) return;
     onFetchTables().then((data) => setTables(data?.tables || []));
   }, [onFetchTables]);
 
-  // Orders come from the per-tick world snapshot, NOT the live active_orders
-  // table: active_orders is mutated in place (ticks_remaining decremented,
-  // status flipped to resolved) as the game advances, so it cannot reconstruct
-  // what was pending "as of" a past tick. The snapshot captured that tick's
-  // pending queue with the ticks_remaining values it had then (ADR 0001 / #4).
-  // Intel is append-only, so the tick-scoped table read is accurate.
+  // Orders come from the per-tick world snapshot (ADR 0001 / #4).
   useEffect(() => {
     if (!onFetchSnapshot) return;
     let cancelled = false;
     onFetchSnapshot(scrubTick).then((snap) => {
       if (!cancelled) setOrders(snap?.world?.orders || []);
     });
-    return () => {
-      cancelled = true;
-    };
+    return () => { cancelled = true; };
   }, [onFetchSnapshot, scrubTick]);
 
+  // intelligence_reports is append-only — tick-scoped read gives the full
+  // inbox/press/mood/intel picture up to this moment.
   useEffect(() => {
     if (!onFetchTable) return;
     let cancelled = false;
     onFetchTable('intelligence_reports', scrubTick).then((i) => {
       if (!cancelled) setIntel(i?.rows || []);
     });
-    return () => {
-      cancelled = true;
-    };
+    return () => { cancelled = true; };
   }, [onFetchTable, scrubTick]);
 
   // Raw explorer rows for the selected table, scoped to the scrub tick.
@@ -72,6 +74,9 @@ function GodModePanels({ events = [], scrubTick, collapsed = false, onToggleColl
 
   const ordersQueue = useMemo(() => deriveOrdersQueue(orders), [orders]);
   const intelReports = useMemo(() => deriveIntelReports(intel), [intel]);
+  const pressFeed = useMemo(() => derivePressFeed(intel), [intel]);
+  const inboxMessages = useMemo(() => deriveInboxMessages(intel), [intel]);
+  const publicMood = useMemo(() => derivePublicMood(intel), [intel]);
   const raw = useMemo(() => deriveRawTable(rawRows), [rawRows]);
 
   return (
@@ -115,7 +120,7 @@ function GodModePanels({ events = [], scrubTick, collapsed = false, onToggleColl
           )}
         </section>
 
-        {/* Intel reports */}
+        {/* Intel reports (pure intel — press and mood are in their own panels) */}
         <section className="god-panel">
           <h4>🛰️ Intel Reports</h4>
           {intelReports.length === 0 ? (
@@ -125,10 +130,106 @@ function GodModePanels({ events = [], scrubTick, collapsed = false, onToggleColl
               <div key={r.report_id} className="god-intel">
                 <span className="god-intel-meta">
                   D{r.tick_published} · L{r.classification_level} · {r.topic || 'report'}
+                  {r.is_priority && <span className="god-priority-badge">⚡ priority</span>}
                 </span>
+                <span className="god-intel-sender">{r.sender_agent_id || '—'} → {r.target_agent_id || 'broadcast'}</span>
                 <span className="god-intel-content">{r.content}</span>
               </div>
             ))
+          )}
+        </section>
+
+        {/* Press feed */}
+        <section className="god-panel">
+          <h4>🗞️ Press Feed</h4>
+          {pressFeed.length === 0 ? (
+            <div className="god-empty">No press messages yet.</div>
+          ) : (
+            pressFeed.map((r) => {
+              const faction = r.sender_agent_id?.startsWith('blue') ? 'blue' : 'red';
+              return (
+                <div key={r.report_id} className={`god-press god-press-${faction}`}>
+                  <span className="god-intel-meta">
+                    D{r.tick_published} · {r.sender_agent_id || '—'}
+                  </span>
+                  <span className="god-intel-content">{r.content}</span>
+                </div>
+              );
+            })
+          )}
+        </section>
+
+        {/* A2A Inbox messages */}
+        <section className="god-panel">
+          <h4>📬 A2A Inbox</h4>
+          {inboxMessages.length === 0 ? (
+            <div className="god-empty">No inbox messages.</div>
+          ) : (
+            inboxMessages.map((r) => (
+              <div key={r.report_id} className={`god-inbox ${r.is_priority ? 'god-inbox-priority' : ''}`}>
+                <span className="god-intel-meta">
+                  D{r.tick_published} · {r.topic || 'message'}
+                  {r.is_priority && <span className="god-priority-badge">⚡</span>}
+                </span>
+                <span className="god-intel-sender">{r.sender_agent_id || '—'} → {r.target_agent_id}</span>
+                <span className="god-intel-content">{r.content}</span>
+              </div>
+            ))
+          )}
+        </section>
+
+        {/* Diplomacy log */}
+        <section className="god-panel">
+          <h4>🤝 Diplomacy Log</h4>
+          {diplomacyLog.length === 0 ? (
+            <div className="god-empty">No diplomacy events yet.</div>
+          ) : (
+            diplomacyLog.map((d, i) => {
+              const icons = {
+                diplomacy_session_started: '🤝',
+                diplomacy_turn: '💬',
+                diplomacy_agreement: '✅',
+                diplomacy_session_complete: '🏁',
+              };
+              return (
+                <div key={d.log_id ?? i} className="god-diplomacy">
+                  <span className="god-intel-meta">
+                    D{d.tick} · {icons[d.event_type] || '📌'} {d.event_type?.replace('diplomacy_', '')}
+                  </span>
+                  {d.agent_id && <span className="god-intel-sender">{d.agent_id}</span>}
+                  {d.message && <span className="god-intel-content">{d.message}</span>}
+                  {d.agreement && <span className="god-diplomacy-agreement">✅ {d.agreement}</span>}
+                </div>
+              );
+            })
+          )}
+        </section>
+
+        {/* Public mood */}
+        <section className="god-panel">
+          <h4>😤 Public Mood</h4>
+          {publicMood.length === 0 ? (
+            <div className="god-empty">No public mood data yet.</div>
+          ) : (
+            publicMood.map((r) => {
+              let payload = {};
+              try { payload = JSON.parse(r.content); } catch { payload = { summary: r.content }; }
+              const faction = r.sender_agent_id?.startsWith('blue') ? 'blue' : 'red';
+              const score = payload.mood_score ?? null;
+              return (
+                <div key={r.report_id} className={`god-mood god-mood-${faction}`}>
+                  <span className="god-intel-meta">
+                    D{r.tick_published} · {r.sender_agent_id || '—'}
+                    {score !== null && (
+                      <span className={`god-mood-score ${score >= 0 ? 'positive' : 'negative'}`}>
+                        {score > 0 ? '+' : ''}{score}
+                      </span>
+                    )}
+                  </span>
+                  <span className="god-intel-content">{payload.summary || r.content}</span>
+                </div>
+              );
+            })
           )}
         </section>
 

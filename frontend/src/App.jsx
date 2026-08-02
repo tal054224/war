@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import TerrainMap from './components/TerrainMap';
 import SimControls from './components/SimControls';
 import GameOverOverlay from './components/GameOverOverlay';
@@ -7,8 +7,16 @@ import VerticalSplit from './components/VerticalSplit';
 import ResizablePanel from './components/ResizablePanel';
 import AgentInspector from './components/AgentInspector';
 import GodModePanels from './components/GodModePanels';
+import EventLog from './components/EventLog';
 import CostHud from './components/CostHud';
 import { useGameState } from './hooks/useGameState';
+
+const DEFAULT_FEATURE_FLAGS = {
+  enable_press: true,
+  enable_intel_officer: true,
+  enable_common_people: true,
+  enable_diplomacy: true,
+};
 
 export default function App() {
   const {
@@ -26,16 +34,22 @@ export default function App() {
     fetchSnapshot,
     fetchTables,
     fetchTable,
+    fetchFeatureFlags,
   } = useGameState();
 
   const [showGameOver, setShowGameOver] = useState(true);
-  // God-mode layers full DB transparency (Agent Inspector, ungated intel, the
-  // exact prompt + raw LLM response) on top of the clean spectator view (#6).
   const [godMode, setGodMode] = useState(false);
-  // Collapse state for the resizable cockpit panels (lifted so the resizable
-  // wrapper can collapse to content height when the panel is hidden).
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const [godPanelsCollapsed, setGodPanelsCollapsed] = useState(false);
+  const [eventLogCollapsed, setEventLogCollapsed] = useState(false);
+  const [featureFlags, setFeatureFlags] = useState(DEFAULT_FEATURE_FLAGS);
+
+  // Sync feature flags from server on mount so UI matches the running orchestrator.
+  useEffect(() => {
+    fetchFeatureFlags().then((flags) => {
+      if (flags && !flags.error) setFeatureFlags(flags);
+    });
+  }, [fetchFeatureFlags]);
 
   if (!gameState) {
     return (
@@ -66,6 +80,8 @@ export default function App() {
             onAdvanceTick={advanceTick}
             onStartSimulation={startSimulation}
             onStopSimulation={stopSimulation}
+            featureFlags={featureFlags}
+            onFeatureFlagsChange={setFeatureFlags}
           />
 
           <div className="header-meta-divider" />
@@ -113,9 +129,20 @@ export default function App() {
               />
             </ResizablePanel>
 
-            {/* God-mode DB transparency (#7): orders queue, intel, combat log,
-                raw explorer — layered on the spectator view, scoped to the scrub
-                tick. Thin readers of the pure godModeStore; strictly read-only. */}
+            {/* Event Log — all tick_log events with icons, filters, expandable
+                detail rows. Visible always; scoped to the current scrub tick. */}
+            <ResizablePanel collapsed={eventLogCollapsed} initialHeight={240}>
+              <EventLog
+                events={timeline.events}
+                scrubTick={timeline.currentTick}
+                collapsed={eventLogCollapsed}
+                onToggleCollapse={() => setEventLogCollapsed((c) => !c)}
+              />
+            </ResizablePanel>
+
+            {/* God-mode DB transparency (#7): orders queue, intel, press, inbox,
+                diplomacy, mood, combat log, raw explorer — layered on the
+                spectator view, scoped to the scrub tick. Read-only. */}
             {godMode && (
               <ResizablePanel collapsed={godPanelsCollapsed} initialHeight={340}>
                 <GodModePanels

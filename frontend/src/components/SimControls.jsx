@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import { useSimControls } from '../hooks/useSimControls';
+import FeatureToggles from './FeatureToggles';
 
 const STATUS_LABELS = {
   paused: 'Paused',
@@ -13,14 +14,16 @@ function SimControls({
   onAdvanceTick,
   onStartSimulation,
   onStopSimulation,
+  featureFlags,
+  onFeatureFlagsChange,
 }) {
   const { control, start, stop, step, setInterval } = useSimControls({
     status: gameState?.status,
     connected,
     api: {
-      startSimulation: onStartSimulation,
+      startSimulation: (interval) => onStartSimulation(interval, featureFlags),
       stopSimulation: onStopSimulation,
-      advanceTick: onAdvanceTick,
+      advanceTick: () => onAdvanceTick(featureFlags),
     },
   });
 
@@ -53,6 +56,17 @@ function SimControls({
 
       {/* Divider */}
       <div className="sim-controls-divider" />
+
+      {/* Feature toggles — visible when not running/finished */}
+      {featureFlags && onFeatureFlagsChange && (
+        <FeatureToggles
+          flags={featureFlags}
+          onChange={onFeatureFlagsChange}
+          disabled={isRunning || isFinished}
+        />
+      )}
+
+      {featureFlags && <div className="sim-controls-divider" />}
 
       {/* Speed selector */}
       <div className="sim-speed-control">

@@ -35,14 +35,56 @@ export function deriveOrdersQueue(orders = []) {
 }
 
 /**
- * Intel reports, newest first (tick_published desc, then report_id desc). Rows
- * arrive already tick-scoped; god-mode shows them ungated (clearance gating is
- * the spectator Agent Inspector's job).
+ * Pure intel reports (excludes press, inbox, and public mood). Newest first.
+ * Rows arrive already tick-scoped.
  */
 export function deriveIntelReports(reports = []) {
-  return [...reports].sort(
-    (a, b) => b.tick_published - a.tick_published || b.report_id - a.report_id
-  );
+  return [...reports]
+    .filter((r) => r.topic !== 'press_message' && r.topic !== 'public_mood')
+    .sort((a, b) => b.tick_published - a.tick_published || b.report_id - a.report_id);
+}
+
+/**
+ * Press messages from intelligence_reports (topic='press_message'), newest first.
+ * Includes sender faction colouring hint via sender_agent_id prefix.
+ */
+export function derivePressFeed(reports = []) {
+  return [...reports]
+    .filter((r) => r.topic === 'press_message')
+    .sort((a, b) => b.tick_published - a.tick_published || b.report_id - a.report_id);
+}
+
+/**
+ * A2A inbox messages: all rows that have a target_agent_id set (directed),
+ * sorted by priority first then newest.
+ */
+export function deriveInboxMessages(reports = []) {
+  return [...reports]
+    .filter((r) => r.target_agent_id != null)
+    .sort((a, b) => {
+      if (b.is_priority !== a.is_priority) return b.is_priority ? 1 : -1;
+      return b.tick_published - a.tick_published || b.report_id - a.report_id;
+    });
+}
+
+/**
+ * Diplomacy events from the unified event stream at or before scrubTick.
+ * Includes all diplomacy_* event types, in chronological order.
+ */
+export function deriveDiplomacyLog(events = [], scrubTick = Infinity) {
+  return events
+    .filter((e) => e.phase === 'diplomacy' && e.tick <= scrubTick)
+    .map((e) => ({ log_id: e.log_id, tick: e.tick, event_type: e.event_type, agent_id: e.agent_id, ...e.detail }))
+    .reverse();
+}
+
+/**
+ * Public mood publications (topic='public_mood'), newest first.
+ */
+export function derivePublicMood(reports = []) {
+  return [...reports]
+    .filter((r) => r.topic === 'public_mood')
+    .sort((a, b) => b.tick_published - a.tick_published || b.report_id - a.report_id);
 }
 
 /**

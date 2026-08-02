@@ -8,6 +8,19 @@ const MEMORY_TYPE_ICONS = {
   plan: '📐',
 };
 
+const ROLE_ICONS = {
+  pm: '🏛️',
+  general: '⭐',
+  battalion_cmdr: '🪖',
+  intel_officer: '🔭',
+  press: '🗞️',
+  common_people: '👥',
+};
+
+function roleIcon(role) {
+  return ROLE_ICONS[role] ?? '🤖';
+}
+
 /**
  * AgentInspector — a thin reader of the pure agentInspectorStore (issue #6).
  * It fetches the selected agent's memories, intel and (god-mode) reasoning, then
@@ -106,12 +119,14 @@ function AgentInspector({
         >
           {agents.map((a) => (
             <option key={a.agent_id} value={a.agent_id}>
-              {a.name} ({a.role})
+              {roleIcon(a.role)} {a.name} ({a.role})
             </option>
           ))}
         </select>
         {selected && (
-          <span className="agent-inspector-clearance">Clearance {clearance}</span>
+          <span className="agent-inspector-clearance">
+            {roleIcon(selected.role)} {selected.role} · Clearance {clearance}
+          </span>
         )}
       </div>
 

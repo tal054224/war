@@ -11,7 +11,7 @@ from sqlalchemy import text
 
 from core.db import get_db, SessionLocal, AsyncSessionLocal
 from core.models import Faction, Sector, SectorConnection, Unit, Agent
-from core.orchestrator import Orchestrator
+from core.orchestrator import Orchestrator, FeatureFlags
 from core.cost_tracker import cost_tracker
 from core.table_explorer import read_table_rows, is_readable_table, READABLE_TABLES
 
@@ -306,16 +306,19 @@ class AdvanceTickResponse(BaseModel):
 
 
 @app.post("/api/advance-tick")
-async def advance_tick():
-    """Manually advance the simulation by one tick."""
+async def advance_tick(feature_flags: FeatureFlags | None = None):
+    """Manually advance the simulation by one tick. Optionally update feature flags first."""
     if not orchestrator:
         return {"error": "Orchestrator not initialized"}
+    if feature_flags is not None:
+        orchestrator.set_features(feature_flags)
     result = await orchestrator.advance_tick()
     return result
 
 
 class StartSimulationRequest(BaseModel):
     tick_interval_seconds: int = 30
+    feature_flags: FeatureFlags | None = None
 
 
 @app.post("/api/start-simulation")
@@ -323,8 +326,24 @@ async def start_simulation(req: StartSimulationRequest):
     """Start the autonomous simulation loop."""
     if not orchestrator:
         return {"error": "Orchestrator not initialized"}
+    if req.feature_flags is not None:
+        orchestrator.set_features(req.feature_flags)
     await orchestrator.start_auto_advance(req.tick_interval_seconds)
     return {"status": "running", "tick_interval_seconds": req.tick_interval_seconds}
+
+
+@app.get("/api/feature-flags")
+async def get_feature_flags():
+    """Return the current active feature flags for the simulation."""
+    if not orchestrator:
+        return {"error": "Orchestrator not initialized"}
+    flags = orchestrator.get_features()
+    return {
+        "enable_press": flags.enable_press,
+        "enable_intel_officer": flags.enable_intel_officer,
+        "enable_common_people": flags.enable_common_people,
+        "enable_diplomacy": flags.enable_diplomacy,
+    }
 
 
 @app.post("/api/stop-simulation")

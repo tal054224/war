@@ -38,6 +38,29 @@ MAX_TICKS = int(os.getenv("MAX_TICKS", "50"))
 MAX_DIPLOMACY_ROUNDS = int(os.getenv("MAX_DIPLOMACY_ROUNDS", "5"))
 
 
+from pydantic import BaseModel as _PydanticBase
+
+
+class FeatureFlags(_PydanticBase):
+    """Per-simulation feature toggles. All enabled by default."""
+    enable_press: bool = True
+    enable_intel_officer: bool = True
+    enable_common_people: bool = True
+    enable_diplomacy: bool = True
+
+    def disabled_roles(self) -> set[str]:
+        """Returns the set of agent roles that should be skipped this simulation."""
+        disabled: set[str] = set()
+        if not self.enable_press:
+            disabled.add("press")
+        if not self.enable_intel_officer:
+            disabled.add("intel_officer")
+        if not self.enable_common_people:
+            disabled.add("common_people")
+        return disabled
+        return disabled
+
+
 def _extract_agreement(response: str) -> str | None:
     """
     Pull the 'AGREEMENT: ...' line from a diplomacy response, if present.
@@ -89,6 +112,21 @@ class Orchestrator:
         self._sector_graph: nx.Graph = nx.Graph()
         # Per-instance exchange cap; override in tests for determinism.
         self._max_diplomacy_exchanges: int = MAX_DIPLOMACY_ROUNDS
+        # Per-simulation feature flags (all on by default).
+        self._feature_flags: FeatureFlags = FeatureFlags()
+
+    def set_features(self, flags: FeatureFlags) -> None:
+        """Update the active feature flags. Call before starting a simulation."""
+        self._feature_flags = flags
+        logger.info(
+            "Feature flags set: press=%s, intel_officer=%s, common_people=%s, diplomacy=%s",
+            flags.enable_press, flags.enable_intel_officer,
+            flags.enable_common_people, flags.enable_diplomacy,
+        )
+
+    def get_features(self) -> FeatureFlags:
+        """Return the current feature flags."""
+        return self._feature_flags
 
     async def initialize(self) -> None:
         """Load all agents and the static sector graph from the DB."""
@@ -173,7 +211,10 @@ class Orchestrator:
         # Phase 2: Diplomacy — bounded PM↔PM exchanges for talks accepted last tick.
         # Runs before the cognitive loop so agents can plan with the exchange's outcome.
         logger.info("--- Phase 2: DIPLOMACY ---")
-        diplomacy_results = await self._phase_diplomacy(tick)
+        if self._feature_flags.enable_diplomacy:
+            diplomacy_results = await self._phase_diplomacy(tick)
+        else:
+            diplomacy_results = {"skipped": "diplomacy disabled by feature flag"}
         summary["phases"]["diplomacy"] = diplomacy_results
 
         # Phase 3: Plan (simultaneous agent cognitive loop)
@@ -339,8 +380,12 @@ class Orchestrator:
         """
         results = {}
         tasks = {}
+        disabled_roles = self._feature_flags.disabled_roles()
         for aid in sorted(self._agents):
             agent = self._agents[aid]
+            if agent.role in disabled_roles:
+                logger.info("Skipping agent %s (role=%s disabled by feature flag)", aid, agent.role)
+                continue
             context = self._build_plan_context(agent, tick)
             tasks[aid] = asyncio.create_task(self._run_agent_safe(agent, context, tick))
 

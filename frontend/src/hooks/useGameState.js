@@ -156,9 +156,12 @@ export function useGameState() {
 
   // --- Simulation Control API ---
 
-  const advanceTick = useCallback(async () => {
+  const advanceTick = useCallback(async (featureFlags = null) => {
     try {
-      const res = await fetch(`${API_URL}/advance-tick`, { method: 'POST' });
+      const options = featureFlags
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(featureFlags) }
+        : { method: 'POST' };
+      const res = await fetch(`${API_URL}/advance-tick`, options);
       return await res.json();
     } catch (err) {
       console.error('[API] advance-tick failed:', err);
@@ -166,16 +169,29 @@ export function useGameState() {
     }
   }, []);
 
-  const startSimulation = useCallback(async (intervalSeconds = 30) => {
+  const startSimulation = useCallback(async (intervalSeconds = 30, featureFlags = null) => {
     try {
+      const body = { tick_interval_seconds: intervalSeconds };
+      if (featureFlags) body.feature_flags = featureFlags;
       const res = await fetch(`${API_URL}/start-simulation`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tick_interval_seconds: intervalSeconds }),
+        body: JSON.stringify(body),
       });
       return await res.json();
     } catch (err) {
       console.error('[API] start-simulation failed:', err);
+      return null;
+    }
+  }, []);
+
+  const fetchFeatureFlags = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_URL}/feature-flags`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (err) {
+      console.error('[API] fetch feature-flags failed:', err);
       return null;
     }
   }, []);
@@ -405,5 +421,6 @@ export function useGameState() {
     fetchEvents,
     fetchTables,
     fetchTable,
+    fetchFeatureFlags,
   };
 }
