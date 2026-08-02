@@ -1,12 +1,14 @@
 """
-Orchestrator — the 5-phase tick engine for the war simulation.
+Orchestrator — the tick engine for the war simulation.
 
 Manages the game clock and coordinates the Generative Agents architecture:
-  Phase 1: Observe  — Inject world-state observations as memories per agent
-  Phase 2: Plan     — Both factions' PMs plan simultaneously, then Generals
-  Phase 3: Commit   — Lock orders, decrement ticks_remaining on existing orders
-  Phase 4: Resolve  — Execute ready orders, resolve combat, update world state
-  Phase 5: Reflect  — Check importance threshold, generate reflections
+  Phase 1: Observe    — Inject world-state observations as memories per agent
+  Phase 2: Diplomacy  — Bounded PM↔PM exchanges for talks accepted last tick
+  Phase 3: Plan       — All agents run concurrently (one step per tick)
+  Phase 3.5: Interrupt — Bounded post-plan sweep for priority same-tick mail (ADR 0003)
+  Phase 4: Commit     — Lock orders, decrement ticks_remaining on existing orders
+  Phase 5: Resolve    — Execute ready orders, resolve combat, update world state
+  Phase 6: Reflect    — Check importance threshold, generate reflections
 
 Supports both manual tick advance (POST /api/advance-tick) and autonomous
 background execution (POST /api/start-simulation).
@@ -702,7 +704,14 @@ class Orchestrator:
                 and row["target_agent_id"] != row["sender_agent_id"]
             )
         }
-        urgent_count = len(urgent_rows)
+        # Count only the rows that actually triggered reruns (post-filter)
+        urgent_count = sum(
+            1 for row in urgent_rows
+            if (
+                row["target_agent_id"] in self._agents
+                and row["target_agent_id"] != row["sender_agent_id"]
+            )
+        )
 
         if not recipient_ids:
             return {}

@@ -193,7 +193,6 @@ async def _fetch_urgent_same_tick_messages(
     )
 
 
-
 async def _send_intel_report(
     session_factory, tick, faction_id, sender_id, target_id, topic, content, clearance=3, priority=False
 ):
