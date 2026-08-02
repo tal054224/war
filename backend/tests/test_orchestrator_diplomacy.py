@@ -34,7 +34,12 @@ class _StubPM:
             async def store_plan(self, intent: str) -> None:
                 pass
 
+            async def retrieve_for_context(self, query: str, budget: int) -> str:
+                return ""
+
         self.memory = _FakeMemory()
+        self.memory_budget_chars = 2000
+        self.last_observation = None
 
     def set_responses(self, responses: list[str]) -> None:
         self._responses = list(responses)

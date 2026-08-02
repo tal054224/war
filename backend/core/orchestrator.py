@@ -510,7 +510,8 @@ class Orchestrator:
             )
 
             try:
-                response = await current.run(context)
+                briefing = await self._inject_memories(current, context)
+                response = await current.run(briefing)
             except Exception as e:
                 logger.exception(
                     "Diplomacy agent %s failed at exchange %d", current.agent_id, exchange_num
