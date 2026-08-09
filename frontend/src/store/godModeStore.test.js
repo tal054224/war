@@ -3,6 +3,7 @@ import {
   deriveCombatLog,
   deriveOrdersQueue,
   deriveIntelReports,
+  deriveDiplomacyTranscripts,
   deriveRawTable,
 } from './godModeStore';
 
@@ -74,5 +75,20 @@ describe('deriveRawTable — columns + rows for the explorer', () => {
 
   it('handles empty input', () => {
     expect(deriveRawTable()).toEqual({ columns: [], rows: [] });
+  });
+});
+
+describe('deriveDiplomacyTranscripts — newest first', () => {
+  it('orders by tick desc then session_id desc', () => {
+    const rows = [
+      { session_id: 1, tick: 4, outcome: 'agreement' },
+      { session_id: 3, tick: 5, outcome: 'end_talks' },
+      { session_id: 2, tick: 5, outcome: 'max_exchanges' },
+    ];
+    expect(deriveDiplomacyTranscripts(rows).map((r) => r.session_id)).toEqual([3, 2, 1]);
+  });
+
+  it('handles empty input', () => {
+    expect(deriveDiplomacyTranscripts()).toEqual([]);
   });
 });

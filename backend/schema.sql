@@ -3,6 +3,8 @@
 DROP TABLE IF EXISTS tick_log CASCADE;
 DROP TABLE IF EXISTS tick_snapshots CASCADE;
 DROP TABLE IF EXISTS agent_reasoning CASCADE;
+DROP TABLE IF EXISTS agent_interviews CASCADE;
+DROP TABLE IF EXISTS diplomacy_transcripts CASCADE;
 DROP TABLE IF EXISTS game_state CASCADE;
 DROP TABLE IF EXISTS intelligence_reports CASCADE;
 DROP TABLE IF EXISTS agent_memories CASCADE;
@@ -185,3 +187,44 @@ CREATE TABLE agent_reasoning (
     created_at TIMESTAMP DEFAULT NOW(),
     PRIMARY KEY (agent_id, tick)
 );
+
+-- Table: agent_interviews
+-- Smallville-style controlled-interview probe (research tooling). Each row is
+-- one (agent, question) answer within a batch. Interviews are read-only w.r.t.
+-- the simulation: they never mutate world/memory state. Migration note:
+-- init_db() only runs schema.sql when the `factions` table is missing, so an
+-- existing DB must apply the CREATE TABLE IF NOT EXISTS below manually.
+CREATE TABLE agent_interviews (
+    interview_id SERIAL PRIMARY KEY,
+    batch_id     VARCHAR(64)  NOT NULL,
+    label        VARCHAR(120),
+    tick         INTEGER      NOT NULL,
+    agent_id     VARCHAR(50)  NOT NULL REFERENCES agents(agent_id),
+    category     VARCHAR(50),
+    question_id  VARCHAR(50)  NOT NULL,
+    question     TEXT         NOT NULL,
+    answer       TEXT         NOT NULL,
+    created_at   TIMESTAMP    DEFAULT NOW()
+);
+CREATE INDEX idx_agent_interviews_batch ON agent_interviews(batch_id);
+CREATE INDEX idx_agent_interviews_tick  ON agent_interviews(tick);
+
+-- Table: diplomacy_transcripts
+-- Full, untruncated record of every PM<->PM negotiation session — including
+-- FAILED talks (END_TALKS or exhausted exchanges), which the 500-char-per-turn
+-- event log and the agreement-only inbox would otherwise lose. One row per
+-- session. Migration note: init_db() only runs schema.sql when the `factions`
+-- table is missing, so an existing DB must apply the CREATE TABLE IF NOT EXISTS
+-- below manually.
+CREATE TABLE diplomacy_transcripts (
+    session_id     SERIAL PRIMARY KEY,
+    tick           INTEGER      NOT NULL,
+    requester_id   VARCHAR(50)  NOT NULL,
+    acceptor_id    VARCHAR(50)  NOT NULL,
+    exchanges      INTEGER      NOT NULL,
+    outcome        VARCHAR(20)  NOT NULL, -- 'agreement' | 'end_talks' | 'max_exchanges'
+    agreement_text TEXT,                  -- NULL when no agreement was reached
+    transcript     TEXT         NOT NULL, -- full untruncated back-and-forth
+    created_at     TIMESTAMP    DEFAULT NOW()
+);
+CREATE INDEX idx_diplomacy_transcripts_tick ON diplomacy_transcripts(tick);

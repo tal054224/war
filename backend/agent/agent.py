@@ -17,6 +17,7 @@ from google.genai import types
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from agent.memory import WarAgentMemory
+from agent.interview_questions import INTERVIEW_PREAMBLE
 from agent.roles import RoleFactory, RoleRuntime
 from core.cost_tracker import cost_tracker
 
@@ -326,6 +327,85 @@ class WarAgent:
             self.agent_id, self.role, final_response[:120],
         )
         return final_response
+
+    async def interview(self, question: str, memory_budget_chars: int = 1500) -> str:
+        """
+        Read-only probe of the agent's mind for research/evaluation.
+
+        Must NOT mutate world or memory state:
+          - retrieves memories with ``update_access=False`` (no recency bump), and
+          - runs a TOOL-LESS ADK agent (it cannot issue orders or send messages).
+
+        Relevant memories are injected into the prompt (there is no memory_service
+        on the interview runner). Records LLM cost like ``run()`` but deliberately
+        does not touch ``last_prompt``/``last_response``/``last_tool_calls`` — those
+        belong to tick auditing.
+        """
+        # Retrieve relevant memories WITHOUT bumping recency.
+        memories = await self.memory.retrieve(question, top_k=8, update_access=False)
+        block_parts: list[str] = []
+        used = 0
+        for m in memories:
+            desc = m.get("description", "")
+            if not desc:
+                continue
+            if used + len(desc) > memory_budget_chars:
+                break
+            block_parts.append(f"- {desc}")
+            used += len(desc)
+        memory_block = "\n".join(block_parts) if block_parts else "(no relevant memories)"
+
+        prompt = (
+            f"{INTERVIEW_PREAMBLE}\n\n"
+            f"[Your relevant memories]\n{memory_block}\n\n"
+            f"[Question]\n{question}"
+        )
+
+        runner = self._get_interview_runner()
+        session = await self._interview_service.create_session(
+            app_name="war_interview",
+            user_id=self.agent_id,
+        )
+        user_content = types.Content(role="user", parts=[types.Part(text=prompt)])
+        events = [
+            event
+            async for event in runner.run_async(
+                user_id=self.agent_id,
+                session_id=session.id,
+                new_message=user_content,
+                run_config=RunConfig(max_llm_calls=3),
+            )
+        ]
+
+        for ev in events:
+            um = getattr(ev, "usage_metadata", None)
+            if um is not None:
+                cost_tracker.record_llm(
+                    input_tokens=getattr(um, "prompt_token_count", 0) or 0,
+                    output_tokens=getattr(um, "candidates_token_count", 0) or 0,
+                )
+
+        return select_agent_response(events)
+
+    def _get_interview_runner(self) -> Runner:
+        """Lazily build a tool-less ADK runner used only for read-only interviews."""
+        existing = getattr(self, "_interview_runner", None)
+        if existing is not None:
+            return existing
+        self._interview_agent = Agent(
+            model=WAR_AGENT_MODEL,
+            name=f"{self.agent_id}_iv",
+            description=f"Interview probe for {self.name}",
+            instruction=self._system_prompt,
+            tools=[],
+        )
+        self._interview_service = InMemorySessionService()
+        self._interview_runner = Runner(
+            agent=self._interview_agent,
+            app_name="war_interview",
+            session_service=self._interview_service,
+        )
+        return self._interview_runner
 
     def _load_prompt(self, role: str, agent_id: str | None = None) -> str:
         """Load the system prompt from the skills directory.

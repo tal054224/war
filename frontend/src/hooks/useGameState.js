@@ -301,6 +301,75 @@ export function useGameState() {
     }
   }, []);
 
+  const fetchDiffusion = useCallback(
+    async (query, { method = 'keyword', threshold = 0.6, toTick, fromTick = 0, seedMemoryId } = {}) => {
+      try {
+        const params = new URLSearchParams();
+        if (query) params.set('query', query);
+        if (seedMemoryId != null) params.set('seed_memory_id', String(seedMemoryId));
+        params.set('method', method);
+        params.set('threshold', String(threshold));
+        params.set('from_tick', String(fromTick));
+        if (toTick != null) params.set('to_tick', String(toTick));
+        const res = await fetch(`${API_URL}/research/diffusion?${params.toString()}`);
+        if (!res.ok) return null;
+        return await res.json();
+      } catch (err) {
+        console.error('[API] fetch diffusion failed:', err);
+        return null;
+      }
+    },
+    []
+  );
+
+  const fetchInterviewQuestions = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_URL}/research/interview/questions`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (err) {
+      console.error('[API] fetch interview questions failed:', err);
+      return null;
+    }
+  }, []);
+
+  const runInterview = useCallback(async ({ questions, agentIds, label } = {}) => {
+    try {
+      const res = await fetch(`${API_URL}/research/interview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ questions, agent_ids: agentIds, label }),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (err) {
+      console.error('[API] run interview failed:', err);
+      return null;
+    }
+  }, []);
+
+  const fetchInterviewBatches = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_URL}/research/interviews`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (err) {
+      console.error('[API] fetch interview batches failed:', err);
+      return null;
+    }
+  }, []);
+
+  const fetchInterviewBatch = useCallback(async (batchId) => {
+    try {
+      const res = await fetch(`${API_URL}/research/interviews/${batchId}`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (err) {
+      console.error('[API] fetch interview batch failed:', err);
+      return null;
+    }
+  }, []);
+
   // Derived, time-traveled world — a drop-in replacement for the raw gameState
   // that reflects the current scrub position.
   //
@@ -422,5 +491,10 @@ export function useGameState() {
     fetchTables,
     fetchTable,
     fetchFeatureFlags,
+    fetchDiffusion,
+    fetchInterviewQuestions,
+    runInterview,
+    fetchInterviewBatches,
+    fetchInterviewBatch,
   };
 }

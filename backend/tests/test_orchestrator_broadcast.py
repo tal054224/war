@@ -131,3 +131,41 @@ async def test_no_broadcast_callback_is_safe():
 
     # Should not raise when no callback is injected.
     await orch.advance_tick()
+
+
+async def test_failed_tick_does_not_consume_tick_number():
+    """
+    If a tick fails mid-run, the next successful run should reuse that same
+    next tick number (no jump/gap in tick numbering).
+    """
+    orch = Orchestrator(make_session_factory({}))
+
+    calls = {"n": 0}
+
+    async def _observe_then_fail_once(tick):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("transient observe failure")
+        return {}
+
+    async def _noop_phase(tick):
+        return {}
+
+    async def _check(_tick):
+        return None
+
+    orch._phase_observe = _observe_then_fail_once
+    orch._phase_diplomacy = _noop_phase
+    orch._phase_plan = _noop_phase
+    orch._phase_interrupt = _noop_phase
+    orch._phase_commit = _noop_phase
+    orch._phase_resolve = _noop_phase
+    orch._phase_reflect = _noop_phase
+    orch._check_win_conditions = _check
+
+    with pytest.raises(RuntimeError):
+        await orch.advance_tick()
+
+    result = await orch.advance_tick()
+    assert result["tick"] == 1
+    assert orch._current_tick == 1

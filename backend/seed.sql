@@ -49,38 +49,38 @@ INSERT INTO sectors (sector_id, name, terrain_type, strategic_value, controlling
 -- Alphabetical Order constraint: sector_a_id < sector_b_id.
 INSERT INTO sector_connections (sector_a_id, sector_b_id, travel_time_ticks) VALUES
 -- Blue Internal Connections
-('blue_capital', 'blue_capital_outskirts', 2),
-('blue_capital_outskirts', 'blue_north_hq', 2),
-('blue_capital_outskirts', 'blue_south_hq', 2),
-('blue_north_border', 'blue_north_hq', 2),
-('blue_north_hq', 'blue_north_valley', 2),
-('blue_south_border', 'blue_south_hq', 2),
-('blue_south_coast', 'blue_south_hq', 2),
+('blue_capital', 'blue_capital_outskirts', 1),
+('blue_capital_outskirts', 'blue_north_hq', 1),
+('blue_capital_outskirts', 'blue_south_hq', 1),
+('blue_north_border', 'blue_north_hq', 1),
+('blue_north_hq', 'blue_north_valley', 1),
+('blue_south_border', 'blue_south_hq', 1),
+('blue_south_coast', 'blue_south_hq', 1),
 
 -- Red Internal Connections
-('red_capital', 'red_capital_outskirts', 2),
-('red_capital_outskirts', 'red_north_hq', 2),
-('red_capital_outskirts', 'red_south_hq', 2),
-('red_north_border', 'red_north_hq', 2),
-('red_north_hq', 'red_north_valley', 2),
-('red_south_border', 'red_south_hq', 2),
-('red_south_coast', 'red_south_hq', 2),
+('red_capital', 'red_capital_outskirts', 1),
+('red_capital_outskirts', 'red_north_hq', 1),
+('red_capital_outskirts', 'red_south_hq', 1),
+('red_north_border', 'red_north_hq', 1),
+('red_north_hq', 'red_north_valley', 1),
+('red_south_border', 'red_south_hq', 1),
+('red_south_coast', 'red_south_hq', 1),
 
 -- Central Corridor
-('blue_capital_outskirts', 'contested_center', 3),
-('contested_center', 'red_capital_outskirts', 3),
+('blue_capital_outskirts', 'contested_center', 2),
+('contested_center', 'red_capital_outskirts', 2),
 
 -- North Front Intersections
-('blue_north_border', 'no_mans_land_north', 3),
-('no_mans_land_north', 'red_north_border', 3),
-('blue_north_valley', 'contested_north_valley', 3),
-('contested_north_valley', 'red_north_valley', 3),
+('blue_north_border', 'no_mans_land_north', 2),
+('no_mans_land_north', 'red_north_border', 2),
+('blue_north_valley', 'contested_north_valley', 2),
+('contested_north_valley', 'red_north_valley', 2),
 
 -- South Front Intersections
-('blue_south_border', 'no_mans_land_south', 3),
-('no_mans_land_south', 'red_south_border', 3),
-('blue_south_coast', 'contested_south_coast', 3),
-('contested_south_coast', 'red_south_coast', 3);
+('blue_south_border', 'no_mans_land_south', 2),
+('no_mans_land_south', 'red_south_border', 2),
+('blue_south_coast', 'contested_south_coast', 2),
+('contested_south_coast', 'red_south_coast', 2);
 
 -- Agents (The Personas)
 -- Clearance Levels: 5: Top Secret (PM), 4: Secret (Intel Officer), 3: General, 2: Battalion Commander

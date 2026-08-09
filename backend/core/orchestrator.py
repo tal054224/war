@@ -18,6 +18,7 @@ import asyncio
 import json
 import logging
 import os
+import uuid
 from collections import OrderedDict
 from datetime import datetime, timezone
 
@@ -189,8 +190,10 @@ class Orchestrator:
         """
         Run all 5 phases of a single tick. Returns a summary of what happened.
         """
-        self._current_tick += 1
-        tick = self._current_tick
+        # Reserve the next tick number, but only commit it to in-memory state
+        # once the tick completes successfully. This prevents "skipped" tick
+        # numbers when a transient exception aborts mid-tick in auto mode.
+        tick = self._current_tick + 1
         logger.info("=" * 60)
         logger.info("TICK %d STARTING", tick)
         logger.info("=" * 60)
@@ -278,6 +281,7 @@ class Orchestrator:
             self._running = False
 
         logger.info("TICK %d COMPLETE", tick)
+        self._current_tick = tick
         await self._broadcast({"type": "tick_completed", "tick": tick})
         if winner:
             await self._broadcast(
@@ -546,6 +550,9 @@ class Orchestrator:
         # Acceptor speaks first (index 0), then requester (index 1), alternating
         speakers = [pm_acceptor, pm_requester]
         agreement_text: str | None = None
+        # How the talks ended — persisted with the full transcript so failed
+        # negotiations (no agreement) are not lost to the 500-char event log.
+        outcome: str = "max_exchanges"
 
         for exchange_num in range(self._max_diplomacy_exchanges):
             current = speakers[exchange_num % 2]
@@ -574,13 +581,22 @@ class Orchestrator:
 
             agreement_text = _extract_agreement(response)
             if agreement_text:
+                outcome = "agreement"
                 await self._record_diplomatic_agreement(
                     tick, requester_id, acceptor_id, agreement_text, transcript
                 )
                 break
 
             if "END_TALKS" in response.upper():
+                outcome = "end_talks"
                 break
+
+        # Persist the FULL, untruncated transcript for every session — including
+        # failed talks — so no negotiation is lost (the event log truncates each
+        # turn to 500 chars, and the inbox only records reached agreements).
+        await self._record_diplomacy_transcript(
+            tick, requester_id, acceptor_id, transcript, outcome, agreement_text
+        )
 
         await self._log_tick(tick, "diplomacy", None, "diplomacy_session_complete", {
             "requester_id": requester_id,
@@ -590,6 +606,51 @@ class Orchestrator:
         })
 
         return "completed"
+
+    async def _record_diplomacy_transcript(
+        self,
+        tick: int,
+        requester_id: str,
+        acceptor_id: str,
+        transcript: list[str],
+        outcome: str,
+        agreement_text: str | None,
+    ) -> None:
+        """
+        Persist a full diplomacy session transcript to ``diplomacy_transcripts``.
+
+        Stores every session regardless of outcome (agreement, END_TALKS, or
+        exhausted exchanges), keeping the complete untruncated back-and-forth so
+        negotiations can be reviewed later. Best-effort: a failed write is logged
+        but never aborts the tick.
+        """
+        try:
+            async with self._session_factory() as session:
+                await session.execute(
+                    sql_text("""
+                        INSERT INTO diplomacy_transcripts
+                            (tick, requester_id, acceptor_id, exchanges, outcome,
+                             agreement_text, transcript)
+                        VALUES
+                            (:tick, :requester_id, :acceptor_id, :exchanges, :outcome,
+                             :agreement_text, :transcript)
+                    """),
+                    {
+                        "tick": tick,
+                        "requester_id": requester_id,
+                        "acceptor_id": acceptor_id,
+                        "exchanges": len(transcript) - 1,
+                        "outcome": outcome,
+                        "agreement_text": agreement_text,
+                        "transcript": "\n".join(transcript),
+                    },
+                )
+                await session.commit()
+        except Exception:
+            logger.exception(
+                "Failed to persist diplomacy transcript (tick %d, %s <-> %s)",
+                tick, requester_id, acceptor_id,
+            )
 
     async def _record_diplomatic_agreement(
         self,
@@ -906,6 +967,43 @@ class Orchestrator:
             )
             orders = ready.mappings().all()
 
+            # --- Head-on swap detection (meeting engagements) -----------------
+            # Two opposing units crossing the SAME edge in opposite directions
+            # (A: s1->s2 while B: s2->s1) would otherwise teleport past each
+            # other: after both moves each sector holds a single faction, so the
+            # co-located combat check never fires and both sectors flip owners
+            # with no battle. Detect these crossings up front, halt the units in
+            # their origin sectors, and resolve a mobile meeting engagement so
+            # the collision is fought instead of ignored.
+            movers = [
+                o for o in orders
+                if o["action_type"] in ("move", "retreat", "attack")
+                and o["target_sector_id"]
+                and o["target_sector_id"] != o["current_sector_id"]
+            ]
+            by_dir: dict[tuple, list] = {}
+            for o in movers:
+                by_dir.setdefault((o["current_sector_id"], o["target_sector_id"]), []).append(o)
+
+            swap_unit_ids: set = set()
+            meeting_engagements: list[dict] = []
+            seen_edges: set = set()
+            for (src, dst), group in by_dir.items():
+                edge = frozenset((src, dst))
+                if edge in seen_edges:
+                    continue
+                reverse = by_dir.get((dst, src))
+                if not reverse:
+                    continue
+                seen_edges.add(edge)
+                combined = group + reverse
+                # Only opposing factions collide; a same-faction column may pass.
+                if len({o["faction_id"] for o in combined}) < 2:
+                    continue
+                for o in combined:
+                    swap_unit_ids.add(o["unit_id"])
+                meeting_engagements.append({"src": src, "dst": dst, "orders": combined})
+
             # Process movements first (non-attack)
             move_params = []
             defend_params = []
@@ -913,6 +1011,10 @@ class Orchestrator:
             moved_units = []
             for order in orders:
                 resolved_params.append({"oid": order["order_id"]})
+                # A unit caught in a head-on swap is halted in its origin sector;
+                # its advance is cancelled and resolved as a meeting engagement.
+                if order["unit_id"] in swap_unit_ids:
+                    continue
                 if order["action_type"] in ("move", "retreat"):
                     move_params.append({"target": order["target_sector_id"], "uid": order["unit_id"]})
                     results["movements"].append({
@@ -960,8 +1062,13 @@ class Orchestrator:
             for m in moved_units:
                 await self._log_tick(tick, "resolve", None, "unit_moved", m)
 
-            # Process attacks — check for combat in target sectors
-            attack_orders = [o for o in orders if o["action_type"] == "attack"]
+            # Process attacks — check for combat in target sectors. Swapping
+            # attackers are excluded: they were halted and are fought as a
+            # meeting engagement instead of advancing into a vacated sector.
+            attack_orders = [
+                o for o in orders
+                if o["action_type"] == "attack" and o["unit_id"] not in swap_unit_ids
+            ]
             if attack_orders:
                 await session.execute(
                     sql_text("""
@@ -971,6 +1078,15 @@ class Orchestrator:
                     [{"target": o["target_sector_id"], "uid": o["unit_id"]} for o in attack_orders]
                 )
                 await session.commit()
+
+            # Resolve head-on meeting engagements (units halted mid-swap).
+            for engagement in meeting_engagements:
+                combat = await self._resolve_meeting_engagement(
+                    session, engagement["orders"], engagement["src"], engagement["dst"], tick
+                )
+                if combat:
+                    results["combats"].append(combat)
+                    await self._log_tick(tick, "resolve", None, "combat_result", combat)
 
             # Now resolve combat in each contested sector
             # Find sectors where units from both factions are present
@@ -1126,6 +1242,37 @@ class Orchestrator:
         if len(factions_in_combat) < 2:
             return {"sector": sector["sector_name"], "result": "no_combat", "summary": "No opposing forces."}
 
+        return await self._battle(
+            session,
+            factions_in_combat=factions_in_combat,
+            terrain_bonus=terrain_bonus,
+            controlling_faction=controlling_faction,
+            sector_name=sector["sector_name"],
+            sector_id=sector_id,
+            tick=tick,
+        )
+
+    async def _battle(
+        self,
+        session: AsyncSession,
+        *,
+        factions_in_combat: dict[str, list],
+        terrain_bonus: float,
+        controlling_faction: str | None,
+        sector_name: str,
+        sector_id: str | None,
+        tick: int,
+        meeting_engagement: bool = False,
+    ) -> dict:
+        """
+        Resolve a two-sided engagement given units already grouped by faction.
+
+        Shared by sector combat (``_resolve_combat``) and head-on meeting
+        engagements (``_resolve_meeting_engagement``). ``controlling_faction`` is
+        the defender that earns the terrain bonus; pass ``None`` (with
+        ``terrain_bonus=1.0``) for a mobile meeting engagement where neither side
+        is dug in.
+        """
         faction_ids = list(factions_in_combat.keys())
         faction_a, faction_b = faction_ids[0], faction_ids[1]
         units_a, units_b = factions_in_combat[faction_a], factions_in_combat[faction_b]
@@ -1155,7 +1302,7 @@ class Orchestrator:
 
         total_strength = strength_a + strength_b
         if total_strength == 0:
-            return {"sector": sector["sector_name"], "result": "stalemate", "summary": "Both sides too weak."}
+            return {"sector": sector_name, "result": "stalemate", "summary": "Both sides too weak."}
 
         # Damage dealt is proportional to enemy's relative strength
         # A stronger enemy deals more damage to you
@@ -1196,8 +1343,9 @@ class Orchestrator:
         )
 
         winner = faction_a if strength_a > strength_b else faction_b
+        where = f"on the approach to {sector_name}" if meeting_engagement else f"at {sector_name}"
         summary = (
-            f"Combat at {sector['sector_name']}: "
+            f"{'Meeting engagement' if meeting_engagement else 'Combat'} {where}: "
             f"{faction_a} (str={strength_a:.0f}) vs {faction_b} (str={strength_b:.0f}). "
             f"Advantage: {winner}. "
             f"Damage: {faction_a} takes {damage_to_a:.0f}, {faction_b} takes {damage_to_b:.0f}."
@@ -1205,7 +1353,7 @@ class Orchestrator:
         logger.info(summary)
 
         return {
-            "sector": sector["sector_name"],
+            "sector": sector_name,
             "sector_id": sector_id,
             "faction_a": faction_a,
             "faction_b": faction_b,
@@ -1214,8 +1362,54 @@ class Orchestrator:
             "damage_to_a": round(damage_to_a, 1),
             "damage_to_b": round(damage_to_b, 1),
             "result": "combat",
+            "meeting_engagement": meeting_engagement,
             "summary": summary,
         }
+
+    async def _resolve_meeting_engagement(
+        self, session: AsyncSession, orders: list, src: str, dst: str, tick: int
+    ) -> dict | None:
+        """
+        Resolve a head-on collision between opposing units mid-swap.
+
+        The units were halted in their origin sectors (their advance cancelled),
+        so they are not co-located and the sector combat check cannot see them.
+        We read their live effectiveness, group by faction and fight a mobile
+        engagement on open ground: no defender, no terrain bonus. Neither side
+        advances this tick; survivors remain in their origin sectors and may try
+        again next tick.
+        """
+        unit_ids = [o["unit_id"] for o in orders]
+        result = await session.execute(
+            sql_text("""
+                SELECT unit_id, name, unit_type, combat_effectiveness, faction_id
+                FROM units
+                WHERE unit_id = ANY(:ids) AND combat_effectiveness > 0
+            """),
+            {"ids": unit_ids},
+        )
+        units = result.mappings().all()
+
+        factions_in_combat: dict[str, list] = {}
+        for u in units:
+            factions_in_combat.setdefault(u["faction_id"], []).append(dict(u))
+
+        if len(factions_in_combat) < 2:
+            return None
+
+        # Build a readable label for the border where the columns met.
+        src_name = self._sector_graph.nodes.get(src, {}).get("name", src) if self._sector_graph else src
+        dst_name = self._sector_graph.nodes.get(dst, {}).get("name", dst) if self._sector_graph else dst
+        return await self._battle(
+            session,
+            factions_in_combat=factions_in_combat,
+            terrain_bonus=1.0,
+            controlling_faction=None,
+            sector_name=f"the {src_name}–{dst_name} crossing",
+            sector_id=None,
+            tick=tick,
+            meeting_engagement=True,
+        )
 
     async def _update_sector_control(self, tick: int) -> list[dict]:
         """Update sector control based on which faction has units present."""
@@ -1577,3 +1771,144 @@ class Orchestrator:
             return
 
         await self._broadcast({"type": "snapshot", "tick": tick, "world": world})
+
+    # ------------------------------------------------------------------
+    # Research tooling — controlled interview probe (read-only)
+    # ------------------------------------------------------------------
+
+    async def run_interview(
+        self,
+        questions: list[dict],
+        agent_ids: list[str] | None = None,
+        label: str | None = None,
+    ) -> dict:
+        """
+        Ask every target agent a fixed battery of questions and persist the answers.
+
+        Read-only w.r.t. the simulation: each answer comes from
+        ``WarAgent.interview`` (tool-less, ``update_access=False``), so no world or
+        memory state is mutated. Concurrency is bounded to keep the model happy.
+        Returns the grouped payload (see ``get_interview_batch``).
+        """
+        batch_id = f"{self._current_tick}-{uuid.uuid4().hex[:8]}"
+        tick = self._current_tick
+        targets = agent_ids or sorted(self._agents)
+        targets = [aid for aid in targets if aid in self._agents]
+
+        semaphore = asyncio.Semaphore(4)
+
+        async def _ask(agent_id: str, q: dict) -> dict:
+            async with semaphore:
+                answer = await self._agents[agent_id].interview(q["text"])
+            return {
+                "agent_id": agent_id,
+                "category": q.get("category", "custom"),
+                "question_id": q["id"],
+                "question": q["text"],
+                "answer": answer,
+            }
+
+        tasks = [_ask(aid, q) for aid in targets for q in questions]
+        rows = await asyncio.gather(*tasks)
+
+        async with self._session_factory() as session:
+            for r in rows:
+                await session.execute(
+                    sql_text("""
+                        INSERT INTO agent_interviews
+                            (batch_id, label, tick, agent_id, category,
+                             question_id, question, answer)
+                        VALUES
+                            (:batch_id, :label, :tick, :agent_id, :category,
+                             :question_id, :question, :answer)
+                    """),
+                    {
+                        "batch_id": batch_id,
+                        "label": label,
+                        "tick": tick,
+                        "agent_id": r["agent_id"],
+                        "category": r["category"],
+                        "question_id": r["question_id"],
+                        "question": r["question"],
+                        "answer": r["answer"],
+                    },
+                )
+            await session.commit()
+
+        return await self.get_interview_batch(batch_id)
+
+    async def get_interview_batches(self) -> list[dict]:
+        """Summary of every stored interview batch, newest first."""
+        async with self._session_factory() as session:
+            result = await session.execute(
+                sql_text("""
+                    SELECT batch_id, label,
+                           MIN(tick) AS tick,
+                           MIN(created_at) AS created_at,
+                           COUNT(DISTINCT agent_id) AS agent_count,
+                           COUNT(DISTINCT question_id) AS question_count
+                    FROM agent_interviews
+                    GROUP BY batch_id, label
+                    ORDER BY MIN(created_at) DESC
+                """)
+            )
+            rows = result.mappings().all()
+        return [
+            {
+                "batch_id": r["batch_id"],
+                "label": r["label"],
+                "tick": r["tick"],
+                "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+                "agent_count": r["agent_count"],
+                "question_count": r["question_count"],
+            }
+            for r in rows
+        ]
+
+    async def get_interview_batch(self, batch_id: str) -> dict | None:
+        """Full grouped payload (agents -> answers) for a single batch."""
+        async with self._session_factory() as session:
+            result = await session.execute(
+                sql_text("""
+                    SELECT i.batch_id, i.label, i.tick, i.agent_id,
+                           a.role, a.faction_id,
+                           i.category, i.question_id, i.question, i.answer
+                    FROM agent_interviews i
+                    LEFT JOIN agents a ON a.agent_id = i.agent_id
+                    WHERE i.batch_id = :batch_id
+                    ORDER BY i.agent_id, i.interview_id
+                """),
+                {"batch_id": batch_id},
+            )
+            rows = result.mappings().all()
+
+        if not rows:
+            return None
+
+        label = rows[0]["label"]
+        tick = rows[0]["tick"]
+        by_agent: "OrderedDict[str, dict]" = OrderedDict()
+        for r in rows:
+            aid = r["agent_id"]
+            if aid not in by_agent:
+                by_agent[aid] = {
+                    "agent_id": aid,
+                    "role": r["role"],
+                    "faction_id": r["faction_id"],
+                    "answers": [],
+                }
+            by_agent[aid]["answers"].append(
+                {
+                    "question_id": r["question_id"],
+                    "category": r["category"],
+                    "question": r["question"],
+                    "answer": r["answer"],
+                }
+            )
+
+        return {
+            "batch_id": batch_id,
+            "label": label,
+            "tick": tick,
+            "results": list(by_agent.values()),
+        }

@@ -14,6 +14,8 @@ from core.models import Faction, Sector, SectorConnection, Unit, Agent
 from core.orchestrator import Orchestrator, FeatureFlags
 from core.cost_tracker import cost_tracker
 from core.table_explorer import read_table_rows, is_readable_table, READABLE_TABLES
+from core.diffusion import compute_diffusion
+from agent.interview_questions import DEFAULT_QUESTIONS
 
 # --- Logging configuration ---
 # Set LOG_LEVEL=DEBUG to see all LLM prompts and responses.
@@ -598,6 +600,121 @@ async def get_table(table: str, tick: int | None = None, limit: int = 500):
         raise HTTPException(status_code=404, detail=f"Table {table!r} is not readable")
     rows = await read_table_rows(AsyncSessionLocal, table, tick=tick, limit=limit)
     return {"table": table, "tick": tick, "count": len(rows), "rows": rows}
+
+
+# ------------------------------------------------------------------
+# Research tooling (Smallville-style aggregate evaluation)
+# ------------------------------------------------------------------
+
+@app.get("/api/research/diffusion")
+async def research_diffusion(
+    query: str | None = None,
+    seed_memory_id: int | None = None,
+    method: str = "keyword",
+    threshold: float = 0.6,
+    from_tick: int = 0,
+    to_tick: int | None = None,
+):
+    """
+    Trace how a piece of information spread across the agent population over ticks.
+
+    ``method`` selects the awareness signal:
+      - ``keyword``   (default) — deterministic term match over inbox + memory,
+                       no token cost. ``query`` is comma-split into match terms.
+      - ``embedding`` — semantic cosine over memory embeddings; costs one
+                        embedding call and honours ``threshold``.
+
+    Provide either ``query`` or ``seed_memory_id`` (the latter's description is
+    used as the query text). ``to_tick`` defaults to the current tick.
+    """
+    if method not in ("keyword", "embedding"):
+        raise HTTPException(status_code=400, detail="method must be 'keyword' or 'embedding'")
+
+    query_text = query
+    async with AsyncSessionLocal() as session:
+        if seed_memory_id is not None:
+            row = (
+                await session.execute(
+                    text("SELECT description FROM agent_memories WHERE memory_id = :mid"),
+                    {"mid": seed_memory_id},
+                )
+            ).mappings().first()
+            if row is None:
+                raise HTTPException(status_code=404, detail=f"memory {seed_memory_id} not found")
+            query_text = row["description"]
+
+        if not query_text:
+            raise HTTPException(status_code=400, detail="query or seed_memory_id is required")
+
+        if to_tick is None:
+            to_tick = (
+                await session.execute(text("SELECT current_tick FROM game_state WHERE id = 1"))
+            ).scalar_one_or_none() or 0
+
+    return await compute_diffusion(
+        AsyncSessionLocal,
+        query_text=query_text,
+        method=method,
+        threshold=threshold,
+        from_tick=from_tick,
+        to_tick=to_tick,
+    )
+
+
+class InterviewRequest(BaseModel):
+    questions: list[dict] | None = None
+    agent_ids: list[str] | None = None
+    label: str | None = None
+
+
+@app.get("/api/research/interview/questions")
+async def research_interview_questions():
+    """The default interview battery (id/category/text)."""
+    return {"questions": DEFAULT_QUESTIONS}
+
+
+@app.post("/api/research/interview")
+async def research_run_interview(req: InterviewRequest):
+    """
+    Run a controlled-interview batch (one LLM call per question per agent).
+
+    Read-only w.r.t. the simulation. Defaults to the full default question set
+    and every loaded agent. Returns the grouped answer matrix payload.
+    """
+    if not orchestrator:
+        return {"error": "Orchestrator not initialized"}
+
+    questions = req.questions or DEFAULT_QUESTIONS
+    normalized: list[dict] = []
+    for q in questions:
+        if not q.get("id") or not q.get("text"):
+            raise HTTPException(status_code=400, detail="each question needs 'id' and 'text'")
+        normalized.append(
+            {"id": q["id"], "text": q["text"], "category": q.get("category", "custom")}
+        )
+
+    return await orchestrator.run_interview(
+        questions=normalized, agent_ids=req.agent_ids, label=req.label
+    )
+
+
+@app.get("/api/research/interviews")
+async def research_interview_batches():
+    """List past interview batches (summary), newest first."""
+    if not orchestrator:
+        return {"error": "Orchestrator not initialized"}
+    return {"batches": await orchestrator.get_interview_batches()}
+
+
+@app.get("/api/research/interviews/{batch_id}")
+async def research_interview_batch(batch_id: str):
+    """Full grouped payload for one interview batch."""
+    if not orchestrator:
+        return {"error": "Orchestrator not initialized"}
+    payload = await orchestrator.get_interview_batch(batch_id)
+    if payload is None:
+        raise HTTPException(status_code=404, detail=f"interview batch {batch_id!r} not found")
+    return payload
 
 
 # ------------------------------------------------------------------

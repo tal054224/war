@@ -26,6 +26,8 @@ READABLE_TABLES: dict[str, str | None] = {
     "tick_log": "tick",
     "tick_snapshots": "tick",
     "agent_reasoning": "tick",
+    "agent_interviews": "tick",
+    "diplomacy_transcripts": "tick",
 }
 
 # Columns never returned by the raw explorer: the memory embedding is a 768-dim

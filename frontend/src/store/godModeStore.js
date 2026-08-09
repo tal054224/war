@@ -1,8 +1,8 @@
 /**
  * godModeStore — pure derivations for the god-mode transparency panels (#7):
- * the combat log, orders queue, intel reports and raw DB explorer. Every panel
- * is a thin reader of these functions, matching the time-travel design where
- * panels never own state (ADR 0001).
+ * the combat log, orders queue, intel reports, diplomacy transcripts and raw
+ * DB explorer. Every panel is a thin reader of these functions, matching the
+ * time-travel design where panels never own state (ADR 0001).
  *
  * The combat log is derived from the *same* unified event stream the timeline
  * replays (per the PRD: live and replay are driven by one stream), so it can
@@ -85,6 +85,17 @@ export function derivePublicMood(reports = []) {
   return [...reports]
     .filter((r) => r.topic === 'public_mood')
     .sort((a, b) => b.tick_published - a.tick_published || b.report_id - a.report_id);
+}
+
+/**
+ * Diplomacy transcripts: full untruncated negotiation sessions, newest first.
+ * Sorted by tick descending, then session_id descending so the newest session
+ * in a tick appears first in the inspector.
+ */
+export function deriveDiplomacyTranscripts(rows = []) {
+  return [...rows].sort(
+    (a, b) => ((b.tick ?? 0) - (a.tick ?? 0)) || ((b.session_id ?? 0) - (a.session_id ?? 0))
+  );
 }
 
 /**

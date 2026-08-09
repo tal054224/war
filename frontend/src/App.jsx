@@ -8,6 +8,7 @@ import ResizablePanel from './components/ResizablePanel';
 import AgentInspector from './components/AgentInspector';
 import GodModePanels from './components/GodModePanels';
 import EventLog from './components/EventLog';
+import ResearchPanel from './components/ResearchPanel';
 import CostHud from './components/CostHud';
 import { useGameState } from './hooks/useGameState';
 
@@ -35,6 +36,11 @@ export default function App() {
     fetchTables,
     fetchTable,
     fetchFeatureFlags,
+    fetchDiffusion,
+    fetchInterviewQuestions,
+    runInterview,
+    fetchInterviewBatches,
+    fetchInterviewBatch,
   } = useGameState();
 
   const [showGameOver, setShowGameOver] = useState(true);
@@ -42,6 +48,7 @@ export default function App() {
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const [godPanelsCollapsed, setGodPanelsCollapsed] = useState(false);
   const [eventLogCollapsed, setEventLogCollapsed] = useState(false);
+  const [researchCollapsed, setResearchCollapsed] = useState(false);
   const [featureFlags, setFeatureFlags] = useState(DEFAULT_FEATURE_FLAGS);
 
   // Sync feature flags from server on mount so UI matches the running orchestrator.
@@ -137,6 +144,23 @@ export default function App() {
                 scrubTick={timeline.currentTick}
                 collapsed={eventLogCollapsed}
                 onToggleCollapse={() => setEventLogCollapsed((c) => !c)}
+              />
+            </ResizablePanel>
+
+            {/* Research panel — Smallville-style aggregate evaluation: the
+                information-diffusion tracer + controlled-interview probe. Always
+                available; read-only w.r.t. the simulation. */}
+            <ResizablePanel collapsed={researchCollapsed} initialHeight={300}>
+              <ResearchPanel
+                agents={gameState.agents}
+                currentTick={timeline.currentTick}
+                collapsed={researchCollapsed}
+                onToggleCollapse={() => setResearchCollapsed((c) => !c)}
+                fetchDiffusion={fetchDiffusion}
+                fetchInterviewQuestions={fetchInterviewQuestions}
+                runInterview={runInterview}
+                fetchInterviewBatches={fetchInterviewBatches}
+                fetchInterviewBatch={fetchInterviewBatch}
               />
             </ResizablePanel>
 

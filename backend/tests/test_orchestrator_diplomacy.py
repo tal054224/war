@@ -355,3 +355,124 @@ async def test_diplomacy_emits_session_complete_event():
 # (Signal emission events — talk_requested, diplomacy_accepted, talk_declined —
 #  are emitted by the PM tools themselves and tested at the tool-factory seam
 #  in test_pm_tools.py)
+
+
+# ---------------------------------------------------------------------------
+# Full-transcript persistence (diplomacy_transcripts table)
+# ---------------------------------------------------------------------------
+
+
+class _CapturingSession(FakeSession):
+    """FakeSession that also records (sql, params) into a shared sink."""
+
+    def __init__(self, rows_by_keyword, sink):
+        super().__init__(rows_by_keyword)
+        self._sink = sink
+
+    async def execute(self, stmt, params=None):
+        self._sink.append((str(stmt), params))
+        return await super().execute(stmt, params)
+
+
+def _capturing_session_factory(rows_by_keyword):
+    """Return (factory, sink) where sink collects every (sql, params) executed."""
+    from contextlib import asynccontextmanager
+
+    sink: list[tuple] = []
+
+    @asynccontextmanager
+    async def factory():
+        yield _CapturingSession(rows_by_keyword, sink)
+
+    return factory, sink
+
+
+def _transcript_inserts(sink):
+    return [
+        params
+        for sql, params in sink
+        if params is not None and "INSERT INTO diplomacy_transcripts" in sql
+    ]
+
+
+@pytest.mark.asyncio
+async def test_diplomacy_persists_transcript_on_failed_talks():
+    """Failed talks (END_TALKS) still persist the full transcript with outcome."""
+    blue_pm = _StubPM("blue_pm", "blue_team")
+    red_pm = _StubPM("red_pm", "red_team")
+    # Acceptor (red) speaks first, then requester — red breaks off the talks.
+    red_pm.set_responses(["END_TALKS. We reject your terms."])
+
+    factory, sink = _capturing_session_factory({
+        "talk_accepted": [
+            {"sender_agent_id": "red_pm", "target_agent_id": "blue_pm"}
+        ],
+        "talk_request": [{"sender_agent_id": "blue_pm", "target_agent_id": "red_pm", "content": "Propose ceasefire."}],
+    })
+    orch = Orchestrator(factory)
+    orch._agents = {"blue_pm": blue_pm, "red_pm": red_pm}
+    orch._max_diplomacy_exchanges = 5
+
+    await orch._phase_diplomacy(tick=7)
+
+    inserts = _transcript_inserts(sink)
+    assert len(inserts) == 1
+    row = inserts[0]
+    assert row["outcome"] == "end_talks"
+    assert row["agreement_text"] is None
+    assert row["tick"] == 7
+    assert row["requester_id"] == "blue_pm"
+    assert row["acceptor_id"] == "red_pm"
+    # Full, untruncated transcript is stored (opening + red's reply).
+    assert "Propose ceasefire." in row["transcript"]
+    assert "END_TALKS" in row["transcript"]
+
+
+@pytest.mark.asyncio
+async def test_diplomacy_persists_transcript_on_agreement():
+    """A reached agreement persists the transcript with outcome='agreement'."""
+    blue_pm = _StubPM("blue_pm", "blue_team")
+    red_pm = _StubPM("red_pm", "red_team")
+    red_pm.set_responses(["AGREEMENT: both sides observe a 48h ceasefire."])
+
+    factory, sink = _capturing_session_factory({
+        "talk_accepted": [
+            {"sender_agent_id": "red_pm", "target_agent_id": "blue_pm"}
+        ],
+        "talk_request": [{"sender_agent_id": "blue_pm", "target_agent_id": "red_pm", "content": "Propose ceasefire."}],
+    })
+    orch = Orchestrator(factory)
+    orch._agents = {"blue_pm": blue_pm, "red_pm": red_pm}
+    orch._max_diplomacy_exchanges = 5
+
+    await orch._phase_diplomacy(tick=9)
+
+    inserts = _transcript_inserts(sink)
+    assert len(inserts) == 1
+    row = inserts[0]
+    assert row["outcome"] == "agreement"
+    assert "ceasefire" in row["agreement_text"].lower()
+
+
+@pytest.mark.asyncio
+async def test_diplomacy_persists_transcript_on_max_exchanges():
+    """Talks that exhaust the round cap persist with outcome='max_exchanges'."""
+    blue_pm = _StubPM("blue_pm", "blue_team")
+    red_pm = _StubPM("red_pm", "red_team")
+
+    factory, sink = _capturing_session_factory({
+        "talk_accepted": [
+            {"sender_agent_id": "red_pm", "target_agent_id": "blue_pm"}
+        ],
+        "talk_request": [{"sender_agent_id": "blue_pm", "target_agent_id": "red_pm", "content": "Opening."}],
+    })
+    orch = Orchestrator(factory)
+    orch._agents = {"blue_pm": blue_pm, "red_pm": red_pm}
+    orch._max_diplomacy_exchanges = 2
+
+    await orch._phase_diplomacy(tick=3)
+
+    inserts = _transcript_inserts(sink)
+    assert len(inserts) == 1
+    assert inserts[0]["outcome"] == "max_exchanges"
+    assert inserts[0]["agreement_text"] is None
