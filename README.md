@@ -858,6 +858,16 @@ Agent behavior is driven by their persona prompt, initial memories, and importan
 - **Ideology injection** — Seed agents with specific religious, nationalist, or ideological frameworks and study how those priors interact with military doctrine and partial information.
 - **Cross-conflict transfer** — Port the simulation to a different conflict context (e.g., Ukraine/Russia, Taiwan Strait, Sudan) by swapping terrain, personas, and faction seeds — the engine stays identical.
 
+### 🗺️ Geo-LLM: Real-World Terrain Integration
+
+Current terrain is a hand-authored graph of named sectors with strategic weights. A major research direction is replacing this with a **geo-aware LLM layer** that grounds the simulation in real geographic reality:
+
+- **Training a terrain-to-graph model** — Fine-tune or prompt a vision/language model on satellite imagery, elevation data, and OpenStreetMap annotations to automatically generate sector graphs with realistic terrain types, connectivity, chokepoints, and strategic values for any geographic region.
+- **Dynamic terrain from real maps** — Given a bounding box (e.g., the Gaza Strip, southern Lebanon, the West Bank), the model produces a sector graph that reflects actual road networks, urban density, natural barriers, and defensible positions — without manual authoring.
+- **Terrain-aware agent reasoning** — Agents would receive grounded geographic context in their prompts ("Sector Rafah_South borders Egypt, is densely urban, and has three known tunnel entry points") rather than abstract labels, making tactical decisions far more realistic.
+- **Live terrain updates** — Integrate satellite change-detection feeds so terrain can be modified mid-simulation based on real-world events (e.g., a bridge destroyed, a road cut, a neighborhood razed), closing the loop between real conflict and simulation state.
+- **Transfer learning for conflict cartography** — A model trained on one conflict's geography could bootstrap terrain generation for a new theater in minutes, enabling rapid cross-conflict scenario setup without domain experts manually coding maps.
+
 ---
 
 ## Contributing
