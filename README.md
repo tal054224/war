@@ -11,7 +11,7 @@
 ## Table of Contents
 
 - 🧭 [Introduction](#introduction)
-- 🕯️ [Origin & Context](#origin-context)
+- 🕯️ [Origin & Context](#origin--context)
 - 🚀 [Quick Start](#quick-start)
   - [Prerequisites](#prerequisites)
   - [Setup](#setup)
@@ -39,7 +39,8 @@
   - [Dynamic Constraints & World Events](#dynamic-constraints--world-events)
   - [Decision Support Integration](#decision-support-integration)
   - [Persona & Belief Engineering](#persona--belief-engineering)
-  - [Geo-LLM: Real-World Terrain Integration](#geo-llm-real-world-terrain-integration)
+  - [Geo-LLM: Real-World Terrain Integration](#geo--llm-real-world-terrain-integration)
+  - [Asymmetric Resource Modeling](#asymmetric-resource-modeling)
 - 🤝 [Contributing](#contributing)
   - [Contribution Checklist](#contribution-checklist)
 - 📚 [References](#references)
@@ -872,6 +873,16 @@ Current terrain is a hand-authored graph of named sectors with strategic weights
 - **Terrain-aware agent reasoning** — Agents would receive grounded geographic context in their prompts ("Sector Rafah_South borders Egypt, is densely urban, and has three known tunnel entry points") rather than abstract labels, making tactical decisions far more realistic.
 - **Live terrain updates** — Integrate satellite change-detection feeds so terrain can be modified mid-simulation based on real-world events (e.g., a bridge destroyed, a road cut, a neighborhood razed), closing the loop between real conflict and simulation state.
 - **Transfer learning for conflict cartography** — A model trained on one conflict's geography could bootstrap terrain generation for a new theater in minutes, enabling rapid cross-conflict scenario setup without domain experts manually coding maps.
+
+### ⚖️ Asymmetric Resource Modeling
+
+Currently both sides are initialized with equal unit counts, supply levels, and force weights. Real conflicts are rarely symmetric — one side may have air superiority, a larger population pool, external resupply, or a technological edge while the other relies on decentralization and attrition. Key research directions:
+
+- **Configurable resource profiles** — Define each faction's starting resources independently: unit count, supply rate, morale modifiers, tech level, and territorial depth, allowing simulations that mirror real-world force imbalances.
+- **Asymmetric replenishment** — Model one side receiving continuous resupply (e.g., state military logistics) while the other operates under siege or embargo with degrading resources, and observe how agents adapt strategy as resources shrink.
+- **Doctrine vs. firepower trade-offs** — Test how a numerically inferior force with high-mobility guerrilla doctrine performs against a conventional force with heavy firepower, comparing emergent strategies against documented historical patterns.
+- **Resource-aware planning** — Agents with scarce resources should develop emergent conservation and attrition behaviors rather than offensive ones, without any explicit hard-coding — purely through the resource signals in their memory and reflection.
+- **Outcome sensitivity analysis** — Run large batches of simulations sweeping resource ratios to map the tipping points at which asymmetry starts to dominate outcome, generating data useful for real-world strategic analysis.
 
 ---
 
