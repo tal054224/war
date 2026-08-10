@@ -881,7 +881,6 @@ Currently both sides are initialized with equal unit counts, supply levels, and 
 - **Configurable resource profiles** — Define each faction's starting resources independently: unit count, supply rate, morale modifiers, tech level, and territorial depth, allowing simulations that mirror real-world force imbalances.
 - **Asymmetric replenishment** — Model one side receiving continuous resupply (e.g., state military logistics) while the other operates under siege or embargo with degrading resources, and observe how agents adapt strategy as resources shrink.
 - **Doctrine vs. firepower trade-offs** — Test how a numerically inferior force with high-mobility guerrilla doctrine performs against a conventional force with heavy firepower, comparing emergent strategies against documented historical patterns.
-- **Resource-aware planning** — Agents with scarce resources should develop emergent conservation and attrition behaviors rather than offensive ones, without any explicit hard-coding — purely through the resource signals in their memory and reflection.
 - **Outcome sensitivity analysis** — Run large batches of simulations sweeping resource ratios to map the tipping points at which asymmetry starts to dominate outcome, generating data useful for real-world strategic analysis.
 
 ---
