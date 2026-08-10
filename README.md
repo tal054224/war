@@ -11,6 +11,7 @@
 ## Table of Contents
 
 - 🧭 [Introduction](#introduction)
+- 🕯️ [Origin & Context](#origin--context)
 - 🚀 [Quick Start](#quick-start)
   - [Prerequisites](#prerequisites)
   - [Setup](#setup)
@@ -28,6 +29,7 @@
   - [Intent Reflection: Explicit Reasoning About "Why"](#intent-reflection-explicit-reasoning-about-why)
 - 🌟 [Key Features](#key-features)
 - 🏗️ [Architecture](#architecture)
+- 🔭 [Future Vectors](#future-vectors)
   - [System Map](#system-map)
   - [Backend Responsibilities](#backend-responsibilities)
   - [Data and Replay Model](#data-and-replay-model)
@@ -60,6 +62,31 @@ War implements a turn-based simulation (called a *Tick*) in which agents navigat
 This repository contains the simulation engine (Python/FastAPI backend), frontend (React), event database, and documentation. The backend uses Google's Generative AI SDK for agent reasoning.
 
 ![Main simulation interface](assets/main_page.png)
+
+---
+
+## 🕯️ Origin & Context
+
+> 💔 **On October 7th, 2023**, Hamas launched a premeditated, industrially organized massacre against Israeli civilians. 1,200 people — families, children, Holocaust survivors, young people at a music festival — were systematically murdered in their homes and kibbutzim. Over 250 were taken hostage into Gaza. It was the largest single-day massacre of Jewish people since the Holocaust, and it was executed with a level of hierarchical coordination, tactical deception, and ideological conviction that shocked the world.
+
+The attack was not a spontaneous uprising. It was a planned military operation with command structures, phase objectives, and mass civilian targeting as explicit doctrine. Understanding *how* an organization reasons its way to those decisions — through chains of command, through partial information, through belief systems that justify atrocity — is one of the most urgent questions AI research can address.
+
+This project was born from that urgency. The goal is to use rigorous multi-agent simulation to understand **how belief, command hierarchy, and information asymmetry drive decisions toward or away from catastrophic violence** — and whether those trajectories can be modeled, predicted, or redirected.
+
+### Current Simulation Context
+
+The simulation is seeded with the **Israel–Hamas conflict** as its operational context:
+
+- **Blue Team — IDF / State of Israel** — A democratic military accountable to civilian government, operating under international law with publicly stated rules of engagement. Agents model the tension between military effectiveness, hostage recovery, and legal and moral constraints.
+- **Red Team — Hamas** — A hierarchical militant organization whose founding charter calls for the destruction of Israel, and whose military doctrine deliberately embeds command infrastructure within civilian population centers to exploit humanitarian law as a shield.
+
+Each agent carries **persona-specific beliefs, military doctrine, and ideological priors** that shape how they interpret intelligence, plan operations, and respond to outcomes. The simulation models agent behavior as faithfully as possible given each side's stated goals, documented doctrine, and information environment — it does not treat the two sides as morally equivalent, because the documented record does not support that framing.
+
+The research questions this context uniquely enables:
+- How does a command structure that deliberately co-locates military and civilian infrastructure affect escalation decisions by the opposing side?
+- How do agents reason about hostage situations, tunnel networks, and dual-use infrastructure under incomplete information?
+- Can ideologically maximalist agents (ones whose stated goal is annihilation of the other side) be induced to de-escalate through diplomatic pressure alone?
+- How does information asymmetry — one side knowing underground routes, the other having satellite and signals intelligence — propagate through the decision tree across ticks?
 
 ---
 
@@ -791,6 +818,45 @@ This model enables both live play and post-hoc analysis from the same persisted 
 ### Design Principle
 
 The architecture is intentionally **analysis-first**: every major action (decision, communication, combat, reflection) is persisted in a form that can be replayed, compared, and questioned later.
+
+---
+
+## 🔭 Future Vectors
+
+> 🧪 **Review focus:** Where the simulation is designed to grow — from research tool to decision-support system.
+
+The current implementation is a proof of concept. The architecture is deliberately open: agents, terrain, personas, and constraints are all data-driven and can be extended without touching the core engine. Below are the primary research and engineering directions.
+
+### 🌐 Expanding the Agent Space
+
+The simulation currently models two factions with three tiers each. The agent graph is extensible:
+
+- **International actors** — Add a UN mediator agent, a US Secretary of State, or an Arab League diplomatic bloc. Each carries its own mandate, red lines, and influence levers. Adding a neutral third party fundamentally changes whether ceasefire proposals survive the diplomacy phase.
+- **Sub-state actors** — Civilian populations, NGOs, media outlets as agents that shape the information environment and apply domestic pressure on decision-makers.
+- **Asymmetric agents** — Lone actors, sleeper cells, or whistleblowers that can inject events outside the normal tick cycle.
+
+### 📋 Dynamic Constraints & World Events
+
+- **Free-form user event injection** — Researchers can fire arbitrary world events mid-simulation (e.g., "a hospital is struck", "a ceasefire proposal leaks to the press", "a key commander is killed") and observe how the agent network re-plans around the new fact.
+- **Terrain modification** — Sectors can be destroyed, neutralized, flooded, or tunneled through. Infrastructure changes propagate into agent observations and tactical reasoning.
+- **Rules of engagement overlays** — Apply legal or political constraints to specific agents (e.g., "this battalion cannot enter sector X") and measure whether agents reason around them or comply.
+
+### 🤖 Decision Support Integration
+
+Beyond pure research, the simulation is designed to feed into decision-support systems:
+
+- **Outcome prediction** — Run the same decision N times with Monte Carlo variation across agent importance scores and reflection thresholds. Build a probability distribution over outcomes (territorial control, morale collapse, ceasefire trigger).
+- **Social engineering analysis** — Given a target agent state (e.g., "Red Team Prime Minister considers ceasefire"), work backward through memory and reflection to find the minimum intervention sequence that achieves it. This maps directly onto influence operation planning and counter-radicalization research.
+- **Military impact modeling** — Quantify how a single tactical strike propagates through the chain of command: what orders change, what plans are revised, what morale collapses, and whether the opposing side's diplomatic posture shifts as a result.
+
+### 🎭 Persona & Belief Engineering
+
+Agent behavior is driven by their persona prompt, initial memories, and importance weights. Future work:
+
+- **Counterfactual personas** — Swap in a moderate vs. hardline variant of the same role and compare diverging simulation trajectories.
+- **Core belief mutation** — Gradually shift an agent's priors across ticks (e.g., increasing distrust of diplomacy) and measure the inflection point where behavior changes.
+- **Ideology injection** — Seed agents with specific religious, nationalist, or ideological frameworks and study how those priors interact with military doctrine and partial information.
+- **Cross-conflict transfer** — Port the simulation to a different conflict context (e.g., Ukraine/Russia, Taiwan Strait, Sudan) by swapping terrain, personas, and faction seeds — the engine stays identical.
 
 ---
 
