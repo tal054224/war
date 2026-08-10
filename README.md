@@ -65,7 +65,7 @@ This repository contains the simulation engine (Python/FastAPI backend), fronten
 
 ---
 
-## 🕯️ Origin & Context
+## Origin & Context
 
 > 💔 **On October 7th, 2023**, Hamas launched a premeditated, industrially organized massacre against Israeli civilians. 1,200 people — families, children, Holocaust survivors, young people at a music festival — were systematically murdered in their homes and kibbutzim. Over 250 were taken hostage into Gaza. It was the largest single-day massacre of Jewish people since the Holocaust, and it was executed with a level of hierarchical coordination, tactical deception, and ideological conviction that shocked the world.
 
@@ -821,7 +821,7 @@ The architecture is intentionally **analysis-first**: every major action (decisi
 
 ---
 
-## 🔭 Future Vectors
+## Future Vectors
 
 > 🧪 **Review focus:** Where the simulation is designed to grow — from research tool to decision-support system.
 
