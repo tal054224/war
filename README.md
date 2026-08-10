@@ -2,11 +2,11 @@
 
 ## Table of Contents
 
-- [Introduction](#introduction)
-- [Quick Start](#quick-start)
+- 🧭 [Introduction](#introduction)
+- 🚀 [Quick Start](#quick-start)
   - [Prerequisites](#prerequisites)
   - [Setup](#setup)
-- [How It Works](#how-it-works)
+- ⚙️ [How It Works](#how-it-works)
   - [Visual: Orchestrator Tick & Memory Flow](#visual-orchestrator-tick--memory-flow)
   - [The Memory System: Three Problems, Three Mechanisms](#the-memory-system-three-problems-three-mechanisms)
   - [Part 1: Saving Memories — Importance Scoring](#part-1-saving-memories--importance-scoring)
@@ -18,18 +18,26 @@
   - [Visual: Memory Ranking Flow](#visual-memory-ranking-flow)
   - [Visual: Reflection Threshold Accumulation](#visual-reflection-threshold-accumulation)
   - [Intent Reflection: Explicit Reasoning About "Why"](#intent-reflection-explicit-reasoning-about-why)
-- [Key Features](#key-features)
-- [Architecture](#architecture)
+- 🌟 [Key Features](#key-features)
+- 🏗️ [Architecture](#architecture)
   - [System Map](#system-map)
   - [Backend Responsibilities](#backend-responsibilities)
   - [Data and Replay Model](#data-and-replay-model)
   - [Frontend Responsibilities](#frontend-responsibilities)
   - [Design Principle](#design-principle)
-- [Contributing](#contributing)
+- 🤝 [Contributing](#contributing)
   - [Contribution Checklist](#contribution-checklist)
-- [References](#references)
+- 📚 [References](#references)
+
+## 🖼️ Visual Preview
+
+| Live Simulation | Timeline Replay |
+|---|---|
+| ![Main simulation view](assets/main_page.png) | ![Timeline scrubbed view](assets/timeline.png) |
 
 ## Introduction
+
+> 🧠 **Review focus:** Why this project exists and what research questions it answers.
 
 Large language models (LLMs) have demonstrated remarkable capabilities in reasoning, planning, and interaction. However, understanding how these models behave when operating as multiple autonomous agents in complex social and strategic contexts remains an open question. The Smallville project (Park et al., 2023) introduced an agent memory architecture that enables LLM-based agents to maintain persistent memories, exhibit emergent social behaviors, and navigate multi-agent worlds. This work successfully demonstrated that agents could exhibit believable autonomy within a village setting.
 
@@ -43,9 +51,13 @@ War implements a turn-based simulation (called a *Tick*) in which agents navigat
 
 This repository contains the simulation engine (Python/FastAPI backend), frontend (React), event database, and documentation. The backend uses Google's Generative AI SDK for agent reasoning.
 
+![Main simulation interface](assets/main_page.png)
+
 ---
 
 ## Quick Start
+
+> 🚀 **Review focus:** Get backend + frontend running quickly with the seeded simulation.
 
 ### Prerequisites
 - Python 3.9+
@@ -111,6 +123,10 @@ This repository contains the simulation engine (Python/FastAPI backend), fronten
 ---
 
 ## How It Works
+
+> ⚙️ **Review focus:** Tick-phase orchestration, memory ranking, reflection, and intent tracking.
+
+![Timeline replay at a scrubbed tick](assets/timeline.png)
 
 ### Visual: Orchestrator Tick & Memory Flow
 
@@ -561,6 +577,8 @@ War adds one critical mechanism: **every agent stores its intent before acting.*
 
 ### Intent Reflection: Explicit Reasoning About "Why"
 
+![Agent Inspector in god-mode](assets/inspector.png)
+
 **Why This Was Needed:**
 
 Without explicit intent tracking, agents make inconsistent decisions. An agent might decide in Tick 1 to occupy sector 7, regret it in Tick 2 when the situation worsens, but have no record of original intent. Downstream agents can't distinguish between:
@@ -621,6 +639,8 @@ See `backend/agent/roles.py` for the INTENT_INSTRUCTION and `backend/core/orches
 
 ## Key Features
 
+> 🌟 **Review focus:** What makes this repo useful as a research instrument, not just a demo.
+
 This repository is designed as a research instrument for studying multi-agent strategic behavior under hierarchy, uncertainty, and social pressure.
 
 1. **Hierarchical command structure with role-conditioned reasoning**
@@ -654,9 +674,17 @@ This repository is designed as a research instrument for studying multi-agent st
    - **God-mode transparency:** provides read-only forensic views as of a scrubbed tick: Orders, Intel, Press, Inbox, Diplomacy log, full Diplomacy Transcripts, Public Mood, Combat log, Raw DB explorer, and Agent Inspector layers (memory stream, plans/reflections, exact prompt/raw response, invoked tool calls).
    *Implementation tie-in:* research endpoints (`/api/research/diffusion`, `/api/research/interview*`) plus tick-scoped DB/table readers and timeline replay over the canonical event stream.
 
+| Diffusion Trace | Interview Matrix |
+|---|---|
+| ![Diffusion research view](assets/difusion.png) | ![Interview research view](assets/intreviews.png) |
+
+![God-mode raw DB transparency](assets/raw_db.png)
+
 ---
 
 ## Architecture
+
+> 🏗️ **Review focus:** How frontend, backend, and database layers support replayable analysis.
 
 War uses a two-layer architecture: a **simulation backend** that advances the world tick-by-tick, and a **research frontend** that replays and inspects that world through one canonical event stream.
 
@@ -722,6 +750,8 @@ The architecture is intentionally **analysis-first**: every major action (decisi
 ---
 
 ## Contributing
+
+> 🤝 **Review focus:** Contribution quality bar for reproducibility and research integrity.
 
 Use this checklist for every contribution to keep simulation behavior reproducible and research outputs trustworthy.
 
