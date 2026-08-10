@@ -1,7 +1,12 @@
-# War: A Hierarchical Multi-Agent Simulation Based on Smallville
-
 <div align="center">
-  <img src="assets/logo.svg" width="120" height="120" alt="War logo - hierarchical command structure" />
+
+<img src="assets/theme.svg" width="576" height="288" alt="War theme banner" /> 
+
+<div style="display: flex; align-items: center; justify-content: center; gap: 1em;">
+<img src="assets/logo.svg" width="72" height="72" alt="War logo - hierarchical command structure" />
+<h1>War: A Hierarchical Multi-Agent Simulation Based on Smallville</h1>
+</div>
+
 </div>
 
 ## Table of Contents
