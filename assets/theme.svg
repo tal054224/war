@@ -1,0 +1,93 @@
+<svg viewBox="0 0 1280 640" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- Tactical Grid Pattern -->
+    <pattern id="grid" width="60" height="60" patternUnits="userSpaceOnUse">
+      <path d="M 60 0 L 0 0 0 60" fill="none" stroke="#ffffff" stroke-width="0.5" stroke-opacity="0.1"/>
+    </pattern>
+    <!-- Glowing Node Gradients -->
+    <radialGradient id="blueGlow" cx="50%" cy="50%" r="50%" fx="50%" fy="50%">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.8" />
+      <stop offset="100%" stop-color="#3b82f6" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="redGlow" cx="50%" cy="50%" r="50%" fx="50%" fy="50%">
+      <stop offset="0%" stop-color="#ef4444" stop-opacity="0.8" />
+      <stop offset="100%" stop-color="#ef4444" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="logoGlow" cx="50%" cy="50%" r="50%" fx="50%" fy="50%">
+      <stop offset="0%" stop-color="#bef264" stop-opacity="0.3" />
+      <stop offset="100%" stop-color="#bef264" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect width="100%" height="100%" fill="#09090b" />
+  
+  <!-- Subtle Grid -->
+  <rect width="100%" height="100%" fill="url(#grid)" />
+  
+  <!-- Background Glows -->
+  <circle cx="20%" cy="50%" r="350" fill="url(#blueGlow)" opacity="0.15" />
+  <circle cx="80%" cy="50%" r="350" fill="url(#redGlow)" opacity="0.15" />
+
+  <!-- Blue Network (Left) -->
+  <g id="blue-network" stroke="#3b82f6" stroke-width="1.5" stroke-opacity="0.4" fill="none">
+    <circle cx="180" cy="200" r="10" fill="#3b82f6" fill-opacity="0.3" stroke-opacity="1" />
+    <circle cx="280" cy="150" r="6" fill="#3b82f6" fill-opacity="0.1" />
+    <circle cx="130" cy="400" r="8" fill="#3b82f6" fill-opacity="0.2" />
+    <circle cx="330" cy="450" r="12" fill="#3b82f6" fill-opacity="0.4" stroke-opacity="1" />
+    
+    <path d="M180 200 L280 150 M180 200 L130 400 M130 400 L330 450 M280 150 L450 315" stroke-dasharray="4 4" />
+  </g>
+
+  <!-- Red Network (Right) -->
+  <g id="red-network" stroke="#ef4444" stroke-width="1.5" stroke-opacity="0.4" fill="none">
+    <circle cx="1100" cy="200" r="10" fill="#ef4444" fill-opacity="0.3" stroke-opacity="1" />
+    <circle cx="1000" cy="150" r="6" fill="#ef4444" fill-opacity="0.1" />
+    <circle cx="1150" cy="400" r="8" fill="#ef4444" fill-opacity="0.2" />
+    <circle cx="950" cy="450" r="12" fill="#ef4444" fill-opacity="0.4" stroke-opacity="1" />
+    
+    <path d="M1100 200 L1000 150 M1100 200 L1150 400 M1150 400 L950 450 M1000 150 L830 315" stroke-dasharray="4 4" />
+  </g>
+
+  <!-- Central Logo Command Node -->
+  <g transform="translate(490, 120) scale(0.6)">
+    <circle cx="256" cy="230" r="300" fill="url(#logoGlow)" />
+    <!-- Iteration 3 Logo logic -->
+    <path d="M256 40 L120 420 L256 380 L392 420 Z" fill="#09090b" />
+    <path d="M256 60 L180 220 L256 190 L332 220 Z" fill="#bef264" />
+    <path d="M180 230 L256 200 L332 230 L350 320 L256 290 L162 320 Z" fill="#65a30d" />
+    <path d="M162 330 L256 300 L350 330 L370 430 L256 400 L142 430 Z" fill="#4d7c0f" fill-opacity="0.7" />
+    <g id="circuit-traces" stroke="#bef264" stroke-width="3" fill="none" opacity="0.7">
+      <path d="M225 160 L240 110 L255 160" />
+      <path d="M232 140 L248 140" />
+      <path d="M270 110 L270 160" />
+      <circle cx="256" cy="245" r="10" stroke-width="2" />
+      <path d="M220 260 L256 245 L292 260" />
+      <path d="M210 190 L230 210" opacity="0.4" />
+      <path d="M302 190 L282 210" opacity="0.4" />
+    </g>
+  </g>
+
+  <!-- HUD/Terminal Details -->
+  <g font-family="monospace" font-size="14" fill="#bef264" opacity="0.6">
+    <text x="40" y="40">RUN_SIMULATION: AGENTIC_WARFARE_v1.0</text>
+    <text x="40" y="65">SYSTEM_STATUS: [ ONLINE ]</text>
+    <text x="40" y="90">TICK_COUNT: 00042</text>
+    
+    <text x="1240" y="40" text-anchor="end">FACTION_BLUE: CONNECTED</text>
+    <text x="1240" y="65" text-anchor="end">FACTION_RED: CONNECTED</text>
+    <text x="1240" y="90" text-anchor="end">HIERARCHAL_DEPTH: 3_LEVELS</text>
+    
+    <text x="40" y="580">INTEL_REPORT: SQUAD_OMEGA_MOVING_NORTH</text>
+    <text x="40" y="605">DECISION_MATRIX: PROBABILITY_SUCCESS_0.84</text>
+  </g>
+
+  <!-- Targeting Brackets -->
+  <g stroke="#bef264" stroke-width="2" fill="none" opacity="0.8">
+    <path d="M590 100 L640 100 L640 150" transform="translate(50, -50)" />
+    <path d="M690 100 L640 100 L640 150" transform="translate(640, -50) scale(-1, 1)" />
+    <path d="M590 540 L640 540 L640 490" transform="translate(50, 50)" />
+    <path d="M690 540 L640 540 L640 490" transform="translate(640, 50) scale(-1, 1)" />
+  </g>
+
+</svg>
