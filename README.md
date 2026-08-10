@@ -1,10 +1,9 @@
 <div align="center">
 
 <img src="assets/theme.svg" width="576" height="288" alt="War theme banner" /> 
-</br>
+</div>
 <img src="assets/logo.svg" width="72" height="72" alt="War logo - hierarchical command structure"><h1>War: A Hierarchical Multi-Agent Simulation Based on Smallville</h1> </img>
 
-</div>
 
 ## Table of Contents
 
