@@ -759,6 +759,9 @@ Use this checklist for every contribution to keep simulation behavior reproducib
 
 1. **Start from latest main**
    - Pull the latest branch state before coding.
+   - Create contributor branches using:
+     `contrib/<github-handle>/<type>/<short-slug>`
+     where `<type>` is one of: `feat`, `fix`, `docs`, `chore`, `refactor`, `test`.
    - Keep changes scoped to one clear concern (feature, fix, or docs slice).
 
 2. **Set up both runtimes**
