@@ -1,0 +1,37 @@
+<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <g id="icon">
+    <!-- Dark Background/Depth Shape (Charcoal) -->
+    <path d="M256 40 L120 420 L256 380 L392 420 Z" fill="#09090b" />
+    
+    <!-- Main Arrowhead / Blade Structure -->
+    <!-- Top Segment (Command/PM) -->
+    <path d="M256 60 L180 220 L256 190 L332 220 Z" fill="#bef264" />
+    
+    <!-- Middle Segment (Strategy/General) -->
+    <path d="M180 230 L256 200 L332 230 L350 320 L256 290 L162 320 Z" fill="#65a30d" />
+    
+    <!-- Base Segment (Tactical/Battalion - Translucent) -->
+    <path d="M162 330 L256 300 L350 330 L370 430 L256 400 L142 430 Z" fill="#4d7c0f" fill-opacity="0.7" />
+    
+    <!-- Agentic/Circuit Overlays -->
+    <g id="circuit-traces" stroke="#bef264" stroke-width="3" fill="none" opacity="0.7">
+      <!-- Integrated "AI" Mark in Top Segment -->
+      <!-- A -->
+      <path d="M225 160 L240 110 L255 160" />
+      <path d="M232 140 L248 140" />
+      <!-- I -->
+      <path d="M270 110 L270 160" />
+      
+      <!-- Middle internal logic (User liked this) -->
+      <circle cx="256" cy="245" r="10" stroke-width="2" />
+      <path d="M220 260 L256 245 L292 260" />
+      
+      <!-- Top to Middle connections (Subtle) -->
+      <path d="M210 190 L230 210" opacity="0.4" />
+      <path d="M302 190 L282 210" opacity="0.4" />
+    </g>
+    
+    <!-- Central Tactical Spine -->
+    <path d="M256 60 L256 400" stroke="#09090b" stroke-width="4" stroke-opacity="0.2" />
+  </g>
+</svg>
