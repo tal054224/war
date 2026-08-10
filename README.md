@@ -86,19 +86,56 @@ This repository contains the simulation engine (Python/FastAPI backend), fronten
    gcloud auth application-default login
    ```
 
-3. **Set up the database:**
+3. **Add backend environment variables:**
+   Create `backend/.env` with:
+   ```bash
+   WAR_AGENT_MODEL="gemini-2.5-flash"
+   DATABASE_URL="postgresql://user:password@localhost:5432/warsim"
+
+   # GCP Configuration (for Vertex AI embeddings)
+   GCP_PROJECT_ID=""
+   GCP_REGION="europe-west1"
+
+   # Google GenAI SDK standard env vars (for Agent and Memory)
+   GOOGLE_GENAI_USE_VERTEXAI="1"
+   GOOGLE_CLOUD_PROJECT=""
+   GOOGLE_CLOUD_LOCATION="europe-west1"
+
+   # Retrieval weights (paper default: all 1.0)
+   WEIGHT_RECENCY=1.0
+   WEIGHT_IMPORTANCE=1.0
+   WEIGHT_RELEVANCE=1.0
+
+   # Reflection threshold (paper default: 150)
+   REFLECTION_THRESHOLD=150
+
+   # Retrieval top-K
+   RETRIEVAL_TOP_K=10
+   REFLECTION_CANDIDATE_K=100
+
+   # Tick settings
+   DEFAULT_TICK_INTERVAL=30
+   MAX_TICKS=50
+   ```
+
+   Prefer copying the boilerplate instead of typing it by hand:
+   ```bash
+   cp backend/.env.example backend/.env
+   ```
+
+4. **Set up the database:**
    ```bash
    docker-compose up -d
    ```
 
-4. **Initialize database schema and seed data:**
+5. **Initialize database schema and seed data:**
    ```bash
    # Wait for the database to be ready, then run:
    sqlite3 war.db < backend/schema.sql
    sqlite3 war.db < backend/seed.sql
    ```
 
-5. **Install backend dependencies:**
+6. **Install backend dependencies:**
    ```bash
    cd backend
    python -m venv venv
@@ -106,13 +143,13 @@ This repository contains the simulation engine (Python/FastAPI backend), fronten
    pip install -r requirements.txt
    ```
 
-6. **Install frontend dependencies:**
+7. **Install frontend dependencies:**
    ```bash
    cd ../frontend
    npm install
    ```
 
-7. **Start the backend server:**
+8. **Start the backend server:**
    ```bash
    cd ../backend
    source venv/bin/activate
